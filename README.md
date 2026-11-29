@@ -161,14 +161,14 @@ Point `REVCON_PRIVATE_PROFILES_DIR` at any directory outside this repo. Profile
 names there are searched first; in-repo profiles act as fallback.
 
 ```bash
-export REVCON_PRIVATE_PROFILES_DIR=~/private/revcon-profiles
+export REVCON_PRIVATE_PROFILES_DIR="$HOME/.config/revcon-private-profiles"
 
-mkdir -p ~/private/revcon-profiles/joshua/{zed,claude}
+mkdir -p "$REVCON_PRIVATE_PROFILES_DIR/my-profile/"{zed,claude}
 # Drop your proprietary configs (rules, MCP servers, custom commands) under that tree.
 # Same layout as profiles/<name>/<editor>/.
 
-./link.sh --target "$REVEALFLEET_ROOT/foo" --profile joshua --editor all
-# Resolves to ~/private/revcon-profiles/joshua/, NOT this repo.
+./link.sh --target "$REVEALFLEET_ROOT/foo" --profile my-profile --editor all
+# Resolves to $REVCON_PRIVATE_PROFILES_DIR/my-profile/, NOT this repo.
 ```
 
 `./link.sh --list` shows both in-repo and private profiles, with `(private)`
@@ -269,7 +269,7 @@ commit signing locally before pushing.
 ## Version
 
 This repo has no `package.json`, so its version is tracked in the root
-`VERSION` file. Current: `0.2.0`.
+`VERSION` file. Current: `0.3.0`.
 
 ## License
 
@@ -350,3 +350,7 @@ Hook templates never project into `.claude` or `.grok`.
   whose rules come from another owner, such as a project harness generator.
 - Verify a target with
   `bash scripts/verify-copy-lockstep.sh --target <repo> --dot .revealui/adapters/grok`.
+- `status.sh --editor grok-hooks` reports the hook manifest (`--verify` exits 1
+  on drift), and `unlink.sh --editor grok-hooks` removes unmodified owned hooks,
+  keeps edited or project-owned ones, and fails closed on a tampered manifest.
+  Both include `grok-hooks` in their default `all` scan.

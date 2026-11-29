@@ -27,7 +27,7 @@ Usage: unlink.sh [OPTIONS]
 
 Options:
   --target DIR     Project directory to unlink from (required)
-  --editor NAME    Editor to unlink: revealui, cursor, zed, vscode, claude, grok, agents, all (default: all)
+  --editor NAME    Editor to unlink: revealui, grok-hooks, cursor, zed, vscode, claude, grok, agents, all (default: all)
   --skip NAME      Skip a specific editor (repeatable, comma-separated also works)
   --dry-run        Show what would be done without making changes
   -h, --help       Show this help
@@ -77,6 +77,7 @@ TARGET="$(realpath "$TARGET")"
 
 declare -A EDITOR_DIRS=(
   [revealui]=".revealui"
+  [grok-hooks]=".revealui/adapters/grok"
   [cursor]=".cursor"
   [zed]=".zed"
   [vscode]=".vscode"
@@ -127,6 +128,13 @@ unlink_editor() {
     fi
   elif [[ -L "$manifest" ]]; then
     echo "Error: unsafe copy manifest; preserving files" >&2
+    exit 1
+  elif [[ "$editor" == "grok-hooks" && -f "$manifest" ]] && { ! command -v jq >/dev/null 2>&1 || ! jq -se '
+      length == 1 and .[0].editor == "grok-hooks" and (.[0].files | type == "object") and
+      all(.[0].files | keys[]; test("^hooks/[a-z][a-z0-9-]*[.]json$"))
+    ' "$manifest" >/dev/null 2>&1; }; then
+    # Grok hook manifests only ever own hooks/<name>.json; anything else is tampering.
+    echo "Error: invalid Grok hook manifest; preserving files" >&2
     exit 1
   elif [[ -f "$manifest" ]] && command -v jq >/dev/null 2>&1; then
     if ! jq -se '
@@ -238,6 +246,9 @@ unlink_editor() {
   # Clean up empty subdirectories (bottom-up)
   if ! $DRY_RUN; then
     find "$target_dir" -type d -empty -delete 2>/dev/null || true
+    if [[ "$editor" == "grok-hooks" ]]; then
+      rmdir "$TARGET/.revealui/adapters" 2>/dev/null || true
+    fi
   fi
 }
 
@@ -246,7 +257,7 @@ $DRY_RUN && echo "(dry run)"
 echo ""
 
 if [[ "$EDITOR" == "all" ]]; then
-  for e in revealui cursor zed vscode claude grok agents; do
+  for e in revealui grok-hooks cursor zed vscode claude grok agents; do
     if should_skip_editor "$e"; then
       echo "[$e] skipped (REVCON_SKIP_EDITORS / --skip)"
       continue

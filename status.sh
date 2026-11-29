@@ -28,7 +28,7 @@ Usage: status.sh [OPTIONS]
 
 Options:
   --target DIR     Check a specific project directory (default: scan sibling projects)
-  --editor NAME    Filter to editor: revealui, cursor, zed, vscode, claude, grok, agents (default: all)
+  --editor NAME    Filter to editor: revealui, grok-hooks, cursor, zed, vscode, claude, grok, agents (default: all)
   --skip NAME      Skip a specific editor (repeatable, comma-separated also works)
   --json           Machine-readable JSON output
   --verify         Exit 1 if any copy-mode materialization has drift (GAP-372).
@@ -47,6 +47,7 @@ Examples:
   ./status.sh --editor zed --json
   ./status.sh --target ~/revealfleet/revealui --editor cursor --json
   ./status.sh --target ~/revealfleet/revdev --editor claude --verify
+  ./status.sh --target ~/revealfleet/revealui --editor grok-hooks --verify
 EOF
   exit 0
 }
@@ -105,6 +106,7 @@ is_revcon_link() {
 # Map editor names to their dot-directories in the target
 declare -A EDITOR_DIRS=(
   [revealui]=".revealui"
+  [grok-hooks]=".revealui/adapters/grok"
   [cursor]=".cursor"
   [zed]=".zed"
   [vscode]=".vscode"
@@ -116,13 +118,13 @@ declare -A EDITOR_DIRS=(
 # Build list of editors to check
 EDITORS=()
 if [[ "$EDITOR" == "all" ]]; then
-  for e in revealui cursor zed vscode claude grok agents; do
+  for e in revealui grok-hooks cursor zed vscode claude grok agents; do
     should_skip_editor "$e" && continue
     EDITORS+=("$e")
   done
 else
   if [[ -z "${EDITOR_DIRS[$EDITOR]+x}" ]]; then
-    echo "Error: unknown editor: $EDITOR (expected revealui, cursor, zed, vscode, claude, grok, or agents)"
+    echo "Error: unknown editor: $EDITOR (expected revealui, grok-hooks, cursor, zed, vscode, claude, grok, or agents)"
     exit 1
   fi
   if should_skip_editor "$EDITOR"; then

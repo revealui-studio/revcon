@@ -108,7 +108,7 @@ import { Button } from '@/lib/components/Button'
 
 ### Package Manager Commands
 - **ALWAYS use `pnpm dlx` instead of `npx`** - This project uses pnpm, and `pnpm dlx` avoids npm deprecation warnings
-- Exception: `preinstall` scripts may use `npx only-allow pnpm` (runs before pnpm installs)
+- No exception for `preinstall`: it uses a local node check, never `npx only-allow`
 - Use `pnpm` for all package management commands
 - Use `pnpm dlx` for running packages without installing them globally
 

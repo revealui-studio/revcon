@@ -1043,8 +1043,18 @@ test_grok_hooks_real_profile() {
   for f in nonukes dirty-checkout; do
     cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$target/.revealui/adapters/grok/hooks/$f.json")"
     rc=0
-    HOME="$fake_home" bash -c "$cmd" </dev/null >/dev/null 2>&1 || rc=$?
+    local err helper
+    helper="nonukes.js"; [[ "$f" == dirty-checkout ]] && helper="dirty-checkout-guard.js"
+    err="$(HOME="$fake_home" bash -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
     [[ "$rc" == 2 ]] || { ok=false; echo "  $f did not fail closed (rc=$rc)"; }
+    [[ "$err" == "BLOCKED by the $f guard: required helper $helper is missing"* ]] || { ok=false; echo "  $f message unclear: $err"; }
+    mkdir -p "$fake_home/.local/share/revealui/hooks"
+    : > "$fake_home/.local/share/revealui/hooks/$helper"
+    rc=0
+    err="$(HOME="$fake_home" PATH=/nonexistent /bin/bash -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
+    [[ "$rc" == 2 && "$err" == "BLOCKED by the $f guard: node is not on PATH"* ]] || { ok=false; echo "  $f no-node case rc=$rc: $err"; }
+    rm -f "$fake_home/.local/share/revealui/hooks/$helper"
+
   done
   $ok && pass "$name" || fail "$name"
 }
@@ -1066,6 +1076,41 @@ test_grok_hooks_only_editor() {
   $ok && pass "$name" || fail "$name"
 }
 
+test_grok_hooks_status_unlink() {
+  local name="status.sh verifies and unlink.sh removes the Grok hook manifest, keeping edits and project hooks"
+  setup_hook_fixture
+  local target="$TMP_ROOT/grok-hooks-status-unlink" ok=true out hooks manifest
+  hooks="$target/.revealui/adapters/grok/hooks"
+  manifest="$target/.revealui/adapters/grok/.revcon-manifest.json"
+  mkdir -p "$hooks"
+  echo '{"hooks":{"SessionStart":[]}}' > "$hooks/session-start.json"
+  run_script link.sh --target "$target" --profile revealfleet --editor grok-hooks --mode copy >/dev/null 2>&1 || ok=false
+  run_script status.sh --target "$target" --editor grok-hooks --verify >/dev/null 2>&1 || { ok=false; echo "  verify failed on clean hooks"; }
+  out="$(run_script status.sh --target "$target" --editor grok-hooks --json 2>&1)" || ok=false
+  jq -e '.targets[0].editors["grok-hooks"] | .materialized == 1 and .ok == 1 and .drifted == 0' <<< "$out" >/dev/null || { ok=false; echo "  bad json: $out"; }
+  out="$(run_script status.sh --target "$target" 2>&1)" || ok=false
+  [[ "$out" == *"[grok-hooks] 1 materialized, 1 ok"* ]] || { ok=false; echo "  default scan missed grok-hooks"; }
+  echo '{"hooks":{"PreToolUse":[]}}' > "$hooks/nonukes.json"
+  if run_script status.sh --target "$target" --editor grok-hooks --verify >/dev/null 2>&1; then ok=false; echo "  verify passed on drift"; fi
+  run_script unlink.sh --target "$target" --editor grok-hooks >/dev/null 2>&1 || ok=false
+  [[ -f "$hooks/nonukes.json" && -f "$manifest" && -f "$hooks/session-start.json" ]] || { ok=false; echo "  edited hook or manifest not kept"; }
+  cp "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks/nonukes.json" "$hooks/nonukes.json"
+  run_script unlink.sh --target "$target" --editor grok-hooks >/dev/null 2>&1 || ok=false
+  [[ ! -e "$hooks/nonukes.json" && ! -e "$manifest" && -f "$hooks/session-start.json" ]] || { ok=false; echo "  clean unlink wrong"; }
+  # A manifest that claims a non-hook path fails closed before any removal.
+  run_script link.sh --target "$target" --profile revealfleet --editor grok-hooks --mode copy >/dev/null 2>&1 || ok=false
+  jq '.files["mcp.toml"] = .files["hooks/nonukes.json"]' "$manifest" > "$manifest.tmp" && mv "$manifest.tmp" "$manifest"
+  if run_script unlink.sh --target "$target" --editor grok-hooks >/dev/null 2>&1; then ok=false; echo "  tampered manifest accepted"; fi
+  [[ -f "$hooks/nonukes.json" ]] || ok=false
+  # Full unlink of a hooks-only target removes the empty adapters tree.
+  local target2="$TMP_ROOT/grok-hooks-unlink-all"
+  mkdir -p "$target2"
+  run_script link.sh --target "$target2" --profile revealfleet --editor grok-hooks --mode copy >/dev/null 2>&1 || ok=false
+  run_script unlink.sh --target "$target2" >/dev/null 2>&1 || ok=false
+  [[ ! -e "$target2/.revealui/adapters" ]] || { ok=false; echo "  adapters dir left behind"; }
+  $ok && pass "$name" || fail "$name"
+}
+
 # Run all scenarios
 # ---------------------------------------------------------------------------
 test_native_policy_requires_content
@@ -1076,6 +1121,7 @@ test_grok_hooks_distribution
 test_grok_hooks_admission
 test_grok_hooks_real_profile
 test_grok_hooks_only_editor
+test_grok_hooks_status_unlink
 test_native_unlink_rejects_manifest_escape
 test_vendor_unlink_rejects_parent_escape
 test_vendor_unlink_rejects_symlink_escape

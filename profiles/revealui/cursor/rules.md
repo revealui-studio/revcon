@@ -64,7 +64,7 @@ Monorepo (pnpm workspaces): `apps/*` + `packages/*`.
 
 ### Package Manager
 - **ALWAYS use `pnpm dlx` instead of `npx`** in package.json scripts and code
-- Exception: `preinstall` scripts may use `npx only-allow pnpm` (runs before pnpm installs)
+- No exception for `preinstall`: it uses a local node check, never `npx only-allow`
 - Use `pnpm` for all package management commands
 - This prevents npm deprecation warnings and enforces pnpm usage
 

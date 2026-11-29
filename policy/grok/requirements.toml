@@ -146,6 +146,8 @@ deny = [
   "Bash(*bin/vc*)",
   "Bash(pnpm *vercel*)",
   "Bash(* vercel*)",
+  "Bash(*node_modules/vercel*)",
+  "Bash(*node_modules/.pnpm/vercel*)",
 
   # Fly: no agent access at all (deploys, restarts, scaling, secrets).
   "Bash([f]ly)",
@@ -193,19 +195,124 @@ deny = [
   # Secrets come in through the launcher only. No agent secret reads.
   "Bash(*revvault get*)",
 
-  # No privilege escalation, and no eval (it hides the real command).
+  # No privilege escalation (sudo, sudoedit, doas, pkexec, run0, su), and no
+  # eval (it hides the real command).
   "Bash(sudo*)",
-  "Bash(* sudo *)",
-  "Bash(*/sudo *)",
-  "Bash(su *)",
-  "Bash([s]u)",
-  "Bash(* su *)",
-  "Bash(doas *)",
-  "Bash(* doas *)",
   "Bash(pkexec*)",
   "Bash(* pkexec*)",
   "Bash(run0*)",
   "Bash(* run0*)",
+  "Bash([s]udo)",
+  "Bash(sudo *)",
+  "Bash(* sudo)",
+  "Bash(* sudo *)",
+  "Bash(*/sudo)",
+  "Bash(*/sudo *)",
+  "Bash(*'sudo *)",
+  "Bash(*\"sudo *)",
+  "Bash(*(sudo *)",
+  "Bash(*`sudo *)",
+  "Bash([s]udoedit)",
+  "Bash(sudoedit *)",
+  "Bash(* sudoedit)",
+  "Bash(* sudoedit *)",
+  "Bash(*/sudoedit)",
+  "Bash(*/sudoedit *)",
+  "Bash(*'sudoedit *)",
+  "Bash(*\"sudoedit *)",
+  "Bash(*(sudoedit *)",
+  "Bash(*`sudoedit *)",
+  "Bash([d]oas)",
+  "Bash(doas *)",
+  "Bash(* doas)",
+  "Bash(* doas *)",
+  "Bash(*/doas)",
+  "Bash(*/doas *)",
+  "Bash(*'doas *)",
+  "Bash(*\"doas *)",
+  "Bash(*(doas *)",
+  "Bash(*`doas *)",
+  "Bash([p]kexec)",
+  "Bash(pkexec *)",
+  "Bash(* pkexec)",
+  "Bash(* pkexec *)",
+  "Bash(*/pkexec)",
+  "Bash(*/pkexec *)",
+  "Bash(*'pkexec *)",
+  "Bash(*\"pkexec *)",
+  "Bash(*(pkexec *)",
+  "Bash(*`pkexec *)",
+  "Bash([r]un0)",
+  "Bash(run0 *)",
+  "Bash(* run0)",
+  "Bash(* run0 *)",
+  "Bash(*/run0)",
+  "Bash(*/run0 *)",
+  "Bash(*'run0 *)",
+  "Bash(*\"run0 *)",
+  "Bash(*(run0 *)",
+  "Bash(*`run0 *)",
+  "Bash([s]u)",
+  "Bash(su *)",
+  "Bash(* su)",
+  "Bash(* su *)",
+  "Bash(*/su)",
+  "Bash(*/su *)",
+  "Bash(*'su *)",
+  "Bash(*\"su *)",
+  "Bash(*(su *)",
+  "Bash(*`su *)",
+  "Bash(*/pkexec*)",
+  "Bash(*/run0*)",
+  "Bash(*busybox su*)",
   "Bash(eval *)",
   "Bash(* eval *)",
+
+  # Launcher-owned helpers: the revkit lib tree and the revealui hook
+  # copies. No shell command that names either path. Edit and Write denies
+  # are left out on purpose: in 1.0.92 headless any Edit or Write deny rule
+  # makes rg and grep over the working tree refuse to run.
+  "Bash(*/usr/local/lib/revkit*)",
+  "Bash(*.local/share/revealui/hooks*)",
+
+  # A variable as the command name hides it from every rule above
+  # (V=vercel; $V --prod). Deny a command, or a wrapper argument, that starts
+  # with $. Over-match: a word ending in time, exec or command before a $
+  # argument (echo runtime $x) is denied too.
+  "Bash($*)",
+  "Bash(*exec $*)",
+  "Bash(*command $*)",
+  "Bash(*nohup $*)",
+  "Bash(*time $*)",
+  "Bash(*xargs $*)",
+  "Bash(*; $*)",
+  "Bash(*;$*)",
+  "Bash(*&& $*)",
+  "Bash(*&&$*)",
+  "Bash(*|| $*)",
+  "Bash(*||$*)",
+  "Bash(*| $*)",
+  "Bash(*|$*)",
+]
+
+# Enforced PreToolUse hooks. From the root-owned /etc/grok layer Grok marks
+# them [policy]: the agent cannot disable or remove them. Both run a root-owned
+# node on root-owned scripts under /usr/local/lib/revkit, which the Bash denies
+# above keep agents from touching. nonukes blocks nuclear git options
+# (--no-verify, force push, push to test or main, hooksPath to /dev/null).
+# dirty-checkout-guard blocks a branch switch on a dirty working tree.
+# A hook that cannot run (file missing, node missing) lets the call through,
+# so install the scripts before relying on them. failClosed is not set: it
+# would also deny every call the hook allows with empty output.
+# allow_managed_hooks_only = true is a later step and is not set here.
+[[hooks.PreToolUse]]
+matcher = "Bash|run_terminal_command"
+hooks = [
+  { type = "command", command = "/usr/local/lib/revkit/bin/node", args = ["/usr/local/lib/revkit/hooks/nonukes.js"], timeout = 10 },
+]
+
+[[hooks.PreToolUse]]
+matcher = "Bash|run_terminal_command"
+hooks = [
+  { type = "command", command = "/usr/local/lib/revkit/bin/node", args = ["/usr/local/lib/revkit/hooks/dirty-checkout-guard.js"], timeout = 10 },
 ]

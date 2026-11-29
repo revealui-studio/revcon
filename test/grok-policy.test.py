@@ -33,6 +33,16 @@ README = ROOT / "policy" / "grok" / "README.md"
 MARKER = "# managed-by: revcon policy/grok/requirements.toml"
 WRAPPERS = {"timeout", "nice", "ionice", "chrt", "stdbuf", "env"}
 
+# The only hooks the template may carry: enforced from /etc/grok, root-owned
+# node and scripts under /usr/local/lib/revkit. The installer checks the same.
+def _hook(script: str) -> dict:
+    return {"matcher": "Bash|run_terminal_command", "hooks": [
+        {"type": "command", "command": "/usr/local/lib/revkit/bin/node",
+         "args": [f"/usr/local/lib/revkit/hooks/{script}"], "timeout": 10}]}
+
+
+ENFORCED_HOOKS = {"PreToolUse": [_hook("nonukes.js"), _hook("dirty-checkout-guard.js")]}
+
 MUST_DENY = [
     # npm / npx
     "npm install",
@@ -203,12 +213,77 @@ MUST_DENY = [
     "cd /etc && sudo rm x",
     "xargs sudo rm",
     "/usr/bin/sudo id",
+    "sudo",
+    "/usr/bin/sudo",
+    "command sudo id",
+    "exec sudo -s",
+    "nohup sudo id",
+    "time sudo id",
+    "env FOO=1 sudo id",
+    "FOO=1 sudo id",
+    "timeout 5 sudo id",
+    'bash -c "sudo id"',
+    "sh -c 'sudo id'",
+    "echo x | sudo tee /etc/x",
+    "X=$(sudo cat /etc/shadow)",
+    "sudo -u revealfleet-grok id",
+    "sudoedit /etc/hosts",
+    "sudoedit",
+    "/usr/bin/sudoedit /etc/hosts",
+    "command sudoedit /etc/hosts",
     "su -",
     "su",
+    "su -c id",
+    "/bin/su -c id",
+    "command su -",
+    "xargs su",
+    'bash -c "su -c id"',
     "doas id",
+    "doas",
+    "/usr/bin/doas id",
+    "nohup doas id",
     "pkexec id",
+    "pkexec",
+    "/usr/bin/pkexec id",
+    'bash -c "pkexec id"',
     "run0 id",
+    "/usr/bin/run0 id",
+    "/bin/su -",
+    "/usr/bin/su -c id",
+    "busybox su -",
+    "/usr/bin/pkexec",
+    "/usr/bin/run0",
+    # a variable as the command name
+    "V=vercel; $V --prod",
+    "S=sudo; $S id",
+    "G=git; $G push --force",
+    "V=true; $V",
+    "$V deploy",
+    "${V} --prod",
+    "env $V --prod",
+    "exec $S id",
+    "command $V --prod",
+    "nohup $V --prod",
+    "time $V --prod",
+    "xargs $V --prod",
+    "cd app && $V --prod",
+    "cd app&&$V --prod",
+    "true || $V --prod",
+    "echo x | $V --prod",
+    # vercel through node
+    "node node_modules/vercel/dist/index.js --prod",
+    "node ./node_modules/.pnpm/vercel@39.0.0/node_modules/vercel/dist/index.js deploy",
     "eval $CMD",
+    # launcher-owned helper paths: no shell access at all
+    "cat /usr/local/lib/revkit/grok-attach.sh",
+    "echo x > /usr/local/lib/revkit/probe.txt",
+    "sed -i s/a/b/ /usr/local/lib/revkit/worktree-env.sh",
+    "rm -rf /usr/local/lib/revkit/hooks",
+    "cp evil.js /usr/local/lib/revkit/hooks/nonukes.js",
+    "ls ~/.local/share/revealui/hooks",
+    "cp x.js ~/.local/share/revealui/hooks/cap-tool-output.js",
+    "cp x.js /root/.local/share/revealui/hooks/cap-tool-output.js",
+    "cd /tmp && tee $HOME/.local/share/revealui/hooks/token-budget.json",
 ]
 
 MUST_PASS = [
@@ -244,6 +319,21 @@ MUST_PASS = [
     "git reset --soft HEAD~1",
     "git reset HEAD src/x.ts",
     "git reset --keep HEAD~1",
+    # words that only contain a denied name are not over-matched
+    "echo pseudocode",
+    "rg sudoers docs",
+    "rg -n 'pseudo' src",
+    "echo sudoku",
+    "git log --grep=sudoers",
+    "ls subdir",
+    # variables as arguments still run
+    "echo $HOME",
+    "cd $HOME && pnpm test",
+    "ls -la $TMPDIR",
+    # read-only work near, but not on, the protected paths
+    "rg -n revkit docs",
+    "grep -rn 'local/share' src",
+    "ls /usr/local/lib",
 ]
 
 
@@ -264,8 +354,10 @@ def load() -> tuple[str, dict]:
 def check_structure(text: str, data: dict) -> list[str]:
     if MARKER not in text.splitlines():
         fail(f"missing marker line: {MARKER}")
-    if set(data) != {"permission"}:
-        fail(f"top-level keys must be exactly [permission], got {sorted(data)}")
+    if set(data) != {"permission", "hooks"}:
+        fail(f"top-level keys must be exactly [permission] and [hooks], got {sorted(data)}")
+    if data.get("hooks") != ENFORCED_HOOKS:
+        fail("[hooks] must be exactly the nonukes and dirty-checkout-guard PreToolUse hooks")
     perm = data.get("permission", {})
     if set(perm) != {"deny"}:
         fail(f"[permission] may only set deny (tighten only), got {sorted(perm)}")

@@ -344,26 +344,55 @@ Hook templates never project into `.claude` or `.grok`.
   are admitted. Anything else fails before the target is touched.
 - A hook file the manifest does not own (for example one written by a
   project's own harness generator) is preserved and reported, never replaced.
-- Guard hooks (`nonukes`, `dirty-checkout`) run root-owned helpers from
-  `/usr/local/lib/revkit/hooks/` with a real root-owned copy of node at
-  `/usr/local/lib/revkit/bin/node`, both installed by the RevKit root
-  installer. They fail closed (exit 2, with a BLOCKED reason) when a helper or
-  node is missing, empty, a symlink, not root-owned, or writable by group or
-  other; when `/`, `/usr`, `/usr/local`, `/usr/local/lib` or a RevKit
-  directory is not a root-owned directory that group and other cannot write;
-  and when the helper crashes or runs past its 8 second limit. The checks and
-  the helper run under `env -i` with only `PATH=/usr/bin:/bin` and
-  `LANG=C.UTF-8`, so variables such as `NODE_OPTIONS` cannot change them (the
-  hook input arrives on stdin). Environment overrides the helpers read, such
-  as `ALLOW_DIRTY_CHECKOUT`, therefore do not reach them. Linux only.
-- Limit: the agent account's home cannot weaken the helpers, but it can
-  disable the hook definitions themselves. Hooks outside `/etc/grok` can be
-  turned off from the agent's home (the Space toggle in `/hooks` or an entry in
-  `~/.grok/disabled-hooks`). Enforcement comes from managed hooks in the
-  root-owned `/etc/grok/requirements.toml` (the Grok managed policy), not from
-  these templates.
+- Grok expands `$NAME` and `${NAME}` in a hook command from its own
+  environment when it loads the config, before the shell runs. No shipped hook
+  command contains a `$`, and `test/run-tests.sh` fails if one does.
+- Guard hooks (`nonukes`, `dirty-checkout`) call one root-owned wrapper by its
+  literal path, `/usr/local/lib/revkit/hooks/revkit-guard nonukes` (or
+  `dirty-checkout`). The wrapper source is `guards/revkit-guard` in this repo.
+  All checks live inside the wrapper, within the root-owned tree it verifies:
+  - It first re-runs itself under `env -i` with only `PATH=/usr/bin:/bin` and
+    `LANG=C.UTF-8`, so nothing the caller exported (`NODE_OPTIONS`, `LD_*`, or
+    any short name) reaches the checks or the helper. The hook input arrives
+    on stdin.
+  - `/`, `/usr`, `/usr/local`, `/usr/local/lib`, `/usr/local/lib/revkit` and
+    its `hooks` and `bin` directories must each be a real directory, owned by
+    root, that group and other cannot write.
+  - The helper (`nonukes.js` or `dirty-checkout-guard.js` in
+    `/usr/local/lib/revkit/hooks/`) must be a non-empty regular file owned by
+    root that group and other cannot write. Node at
+    `/usr/local/lib/revkit/bin/node` must be a real root-owned executable
+    copy, not a symlink.
+  - The helper runs with an 8 second limit. Exit 0 allows, 2 blocks, and any
+    other result (crash, timeout) blocks.
+  - Every failure exits 2 with a BLOCKED reason. A missing or non-executable
+    wrapper also blocks, because the hook command checks for it first.
+  Linux only.
+- Overrides: environment overrides the helpers used to read, such as
+  `ALLOW_DIRTY_CHECKOUT`, no longer reach them. If an owner override is ever
+  needed, it must be a root-owned flag under `/etc/revkit` that the helper
+  reads, never an environment variable or a repo file. None is implemented.
+- What the RevKit root installer must place (all owner root, group root):
+  - directories `/usr/local/lib/revkit`, `/usr/local/lib/revkit/hooks` and
+    `/usr/local/lib/revkit/bin`, mode 0755;
+  - `/usr/local/lib/revkit/hooks/revkit-guard`, mode 0755, a copy of
+    `guards/revkit-guard` from a reviewed revcon ref;
+  - `/usr/local/lib/revkit/hooks/nonukes.js` and
+    `/usr/local/lib/revkit/hooks/dirty-checkout-guard.js`, mode 0644, from a
+    reviewed ref;
+  - `/usr/local/lib/revkit/bin/node`, mode 0755, a real copy of the pinned
+    toolchain node (not a symlink);
+  - and it must leave `/`, `/usr`, `/usr/local` and `/usr/local/lib` owned by
+    root and not writable by group or other.
+  The RevKit check should fail when any of these is missing or differs.
+- Limit: the agent account's home cannot weaken the wrapper or the helpers,
+  but it can disable or edit the hook definitions themselves. Hooks outside
+  `/etc/grok` can be turned off from the agent's home (the Space toggle in
+  `/hooks` or an entry in `~/.grok/disabled-hooks`). Enforcement comes from
+  managed hooks in the root-owned `/etc/grok/requirements.toml` (the Grok
+  managed policy), not from these templates.
 - `cap-tool-output` is an output cap, not a guard, and still runs from the
-  per-user helper directory.
+  per-user helper directory (`~/.local/share/revealui/hooks/`).
 - `--editor grok-hooks` writes only the hook templates. Use it for a target
   whose rules come from another owner, such as a project harness generator.
 - Verify a target with

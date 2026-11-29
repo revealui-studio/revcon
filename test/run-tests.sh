@@ -1027,7 +1027,7 @@ test_grok_hooks_admission() {
 }
 
 test_grok_hooks_real_profile() {
-  local name="canonical guard hooks are public-safe, scrub the environment, need a root-owned path chain, helpers and real node, and fail closed on crash or timeout"
+  local name="canonical guard hooks hold no expandable variables, call the root-owned wrapper, and the wrapper scrubs the environment, checks the root path chain, helpers and real node, and fails closed"
   setup_fixture_repo
   mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui" "$FIXTURE_REVCON/profiles/revealfleet/adapters"
   cp -R "$REPO_ROOT/profiles/revealfleet/revealui/rules" "$FIXTURE_REVCON/profiles/revealfleet/revealui/"
@@ -1041,70 +1041,87 @@ test_grok_hooks_real_profile() {
   done
   real_node="$(command -v node || true)"
   uid="$(id -u)"
+  local wrapper_src="$REPO_ROOT/guards/revkit-guard" installed=/usr/local/lib/revkit/hooks/revkit-guard
+  # Static: Grok expands $NAME and ${NAME} in a hook command from its own environment at load time,
+  # so no shipped hook command may contain a dollar sign at all.
+  for f in "$target/.revealui/adapters/grok/hooks/"*.json; do
+    if jq -r '.. | .command? // empty' "$f" | grep -q '[$]'; then ok=false; echo "  $(basename "$f") command contains a dollar sign"; fi
+  done
+  [[ -f "$wrapper_src" && -x "$wrapper_src" && "$(grep -c '^X=$' "$wrapper_src")" == 1 ]] || { ok=false; echo "  wrapper missing, not executable, or its root line is not exactly X="; }
+  if [[ -z "$(command -v python3)" ]]; then ok=false; echo "  python3 is required for the load-time expansion case"; fi
   for f in nonukes dirty-checkout; do
     helper="nonukes.js"; [[ "$f" == dirty-checkout ]] && helper="dirty-checkout-guard.js"
     cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$target/.revealui/adapters/grok/hooks/$f.json")"
-    if grep -q 'HOME' <<< "$cmd"; then ok=false; echo "  $f still reads HOME"; fi
-    # The test prefix is a literal assignment at the start, empty as shipped, never read from the environment.
-    [[ "$cmd" == 'X=; R="$X/usr/local/lib/revkit"; '* && "$(grep -o 'X=' <<< "$cmd" | wc -l)" == 1 ]] || { ok=false; echo "  $f: shipped root prefix is not the fixed empty X="; }
-    [[ "$cmd" != *'find" -L'* && "$cmd" != *' -L "$N" -prune'* ]] || { ok=false; echo "  $f: node check still follows symlinks"; }
-    # As shipped: no root install on a test machine means a clear block.
-    if [[ ! -e "/usr/local/lib/revkit/hooks/$helper" ]]; then
-      rc=0; err="$(bash -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
+    [[ "$cmd" == *"$installed $f || exit 2" && "$cmd" == "[ -x $installed ] || "* ]] || { ok=false; echo "  $f: command does not call the installed wrapper by literal path"; }
+    # As shipped: no root install on a test machine means a clear block, not a pass.
+    if [[ ! -e "$installed" ]]; then
+      rc=0; err="$(sh -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
       [[ "$rc" == 2 && "$err" == "BLOCKED by the $f guard: "* ]] || { ok=false; echo "  $f shipped form rc=$rc: $err"; }
     fi
-    # Behavior: same command against a scratch root prefix owned by this uid.
+    # Behavior: a scratch copy of the wrapper under a scratch root owned by this uid. Only this copy is rewritten.
     root="$(mktemp -d "$TMP_ROOT/revkit.XXXXXX")"
     local rk="$root/usr/local/lib/revkit"
-    local c="${cmd/X=;/X=$root;}"
-    c="${c//-user 0/-user $uid}"
-    c="${c//-k 1 8/-k 1 5}"
-    guard() { local r=0; err="$(bash -c "$c" <<< '{"tool":"Bash"}' 2>&1 >/dev/null)" || r=$?; echo "$r"; }
-    rc="$(guard)"; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: missing dirs rc=$rc"; }
-    mkdir -p "$rk/hooks" "$rk/bin"; chmod 0755 "$root" "$root/usr" "$root/usr/local" "$root/usr/local/lib" "$rk" "$rk/hooks" "$rk/bin"
+    mkdir -p "$rk/hooks"; chmod 0755 "$root" "$root/usr" "$root/usr/local" "$root/usr/local/lib" "$rk" "$rk/hooks"
+    sed -e "s#^X=\$#X=$root#" -e "s#-user 0#-user $uid#g" "$wrapper_src" > "$rk/hooks/revkit-guard"
+    chmod 0755 "$rk/hooks/revkit-guard"
+    local c="${cmd//$installed/$rk/hooks/revkit-guard}"
+    guard() { rc=0; err="$(sh -c "$c" <<< '{"toolName":"Bash"}' 2>&1 >/dev/null)" || rc=$?; }
+    guard; [[ "$rc" == 2 && "$err" == *"/bin must be a root-owned directory"* ]] || { ok=false; echo "  $f: missing bin dir rc=$rc: $err"; }
+    mkdir -p "$rk/bin"; chmod 0755 "$rk/bin"
     : > "$rk/hooks/$helper"; chmod 0644 "$rk/hooks/$helper"
     if [[ -z "$real_node" ]]; then echo "  (node not found, behavior cases skipped)"; continue; fi
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_node" > "$rk/bin/node"; chmod 0755 "$rk/bin/node"
-    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
-    [[ "$rc" == 2 && "$err" == *"required helper $helper"*"missing, empty"* ]] || { ok=false; echo "  $f: empty helper rc=$rc: $err"; }
+    guard; [[ "$rc" == 2 && "$err" == *"required helper $helper"*"missing, empty"* ]] || { ok=false; echo "  $f: empty helper rc=$rc: $err"; }
     echo 'process.exit(0)' > "$rk/hooks/$helper"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: allow rc=$rc"; }
+    guard; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: allow rc=$rc: $err"; }
     echo 'process.exit(2)' > "$rk/hooks/$helper"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: deny rc=$rc"; }
-    # Environment scrub: NODE_OPTIONS --require would turn a deny into an allow without env -i.
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: deny rc=$rc"; }
+    # Wrapper argument handling: unknown or missing guard names block.
+    rc=0; "$rk/hooks/revkit-guard" bogus </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: unknown guard name rc=$rc"; }
+    rc=0; "$rk/hooks/revkit-guard" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: no guard name rc=$rc"; }
+    # Environment scrub: NODE_OPTIONS --require would turn a deny into an allow without it.
     local evil="$TMP_ROOT/evil-$f.js"
     echo 'process.exit(0)' > "$evil"
     rc=0; NODE_OPTIONS="--require $evil" "$rk/bin/node" "$rk/hooks/$helper" </dev/null >/dev/null 2>&1 || rc=$?
     [[ "$rc" == 0 ]] || { ok=false; echo "  $f: NODE_OPTIONS probe is not live (rc=$rc), scrub case proves nothing"; }
-    rc=0; NODE_OPTIONS="--require $evil" bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: NODE_OPTIONS --require bypassed a deny rc=$rc"; }
-    rc=0; NODE_OPTIONS="--require=$evil" NODE_PATH="$TMP_ROOT" bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: NODE_OPTIONS --require= bypassed a deny rc=$rc"; }
-    echo 'process.exit(process.env.NODE_OPTIONS || process.env.HOME || process.env.ALLOW_DIRTY_CHECKOUT ? 3 : (process.env.PATH === "/usr/bin:/bin" ? 0 : 4))' > "$rk/hooks/$helper"
-    rc=0; HOME=/nonexistent ALLOW_DIRTY_CHECKOUT=1 bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: helper environment not scrubbed rc=$rc"; }
+    rc=0; NODE_OPTIONS="--require $evil" sh -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: NODE_OPTIONS --require bypassed a deny rc=$rc"; }
+    rc=0; NODE_OPTIONS="--require=$evil" NODE_PATH="$TMP_ROOT" sh -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: NODE_OPTIONS --require= bypassed a deny rc=$rc"; }
+    # Load-time expansion: emulate Grok substituting $NAME and ${NAME} from a poisoned launch environment
+    # (every name the old inline command used, plus NODE_OPTIONS), then run the result. A deny must stay a deny.
+    local poison=(X=/nonexistent R=/tmp H=/usr/bin/true N=/usr/bin/true E=/usr/bin/true F=/usr/bin/true
+      T=/usr/bin/true d=/ rc=0 "1=nonukes" helper=/usr/bin/true name=x b=x "NODE_OPTIONS=--require $evil" "NODE_PATH=$TMP_ROOT")
+    local expanded
+    expanded="$(env "${poison[@]}" python3 -c 'import os,re,sys
+c=sys.argv[1]
+sys.stdout.write(re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), c))' "$c")"
+    [[ "$expanded" == "$c" ]] || { ok=false; echo "  $f: load-time expansion changed the command"; }
+    rc=0; env "${poison[@]}" sh -c "$expanded" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: poisoned launch env turned a deny into rc=$rc"; }
+    echo 'process.exit(0)' > "$rk/hooks/$helper"
+    rc=0; env "${poison[@]}" sh -c "$expanded" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: poisoned launch env broke a clean allow rc=$rc"; }
+    echo 'process.exit(process.env.NODE_OPTIONS || process.env.HOME || process.env.ALLOW_DIRTY_CHECKOUT || process.env.X || process.env.rc ? 3 : (process.env.PATH === "/usr/bin:/bin" ? 0 : 4))' > "$rk/hooks/$helper"
+    rc=0; env "${poison[@]}" HOME=/nonexistent ALLOW_DIRTY_CHECKOUT=1 sh -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: helper environment not scrubbed rc=$rc"; }
     echo 'throw new Error("boom")' > "$rk/hooks/$helper"
-    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
-    [[ "$rc" == 2 && "$err" == *"$helper crashed or timed out"* ]] || { ok=false; echo "  $f: crash rc=$rc: $err"; }
+    guard; [[ "$rc" == 2 && "$err" == *"$helper crashed or timed out"* ]] || { ok=false; echo "  $f: crash rc=$rc: $err"; }
     echo 'setTimeout(() => {}, 20000)' > "$rk/hooks/$helper"
-    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
-    [[ "$rc" == 2 && "$err" == *"crashed or timed out"* ]] || { ok=false; echo "  $f: timeout rc=$rc: $err"; }
+    guard; [[ "$rc" == 2 && "$err" == *"crashed or timed out"* ]] || { ok=false; echo "  $f: timeout rc=$rc: $err"; }
     echo 'process.exit(0)' > "$rk/hooks/$helper"
     chmod g+w "$rk/hooks/$helper"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: group-writable helper rc=$rc"; }
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: group-writable helper rc=$rc"; }
     chmod 0644 "$rk/hooks/$helper"
     mv "$rk/hooks/$helper" "$rk/real.js"; ln -s "$rk/real.js" "$rk/hooks/$helper"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked helper rc=$rc"; }
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked helper rc=$rc"; }
     rm "$rk/hooks/$helper"; mv "$rk/real.js" "$rk/hooks/$helper"
     chmod o+w "$rk/bin/node"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: other-writable node rc=$rc"; }
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: other-writable node rc=$rc"; }
     chmod 0755 "$rk/bin/node"
     # Symlinked node: refused even when the final target is owned and executable (a 0777 dir holding a copy of true).
     echo 'process.exit(2)' > "$rk/hooks/$helper"
     local open_dir="$TMP_ROOT/open-$f"
-    mkdir -p "$open_dir"; chmod 0777 "$open_dir"; cp "$(command -v true)" "$open_dir/node"; chmod 0755 "$open_dir/node"
+    mkdir -p "$open_dir"; chmod 0777 "$open_dir"; cp "$(type -P true)" "$open_dir/node"; chmod 0755 "$open_dir/node"
     mv "$rk/bin/node" "$rk/node.real"; ln -s "$open_dir/node" "$rk/bin/node"
-    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
-    [[ "$rc" == 2 && "$err" == *"is a symlink"* ]] || { ok=false; echo "  $f: symlinked node through 0777 dir rc=$rc: $err"; }
+    guard; [[ "$rc" == 2 && "$err" == *"is a symlink"* ]] || { ok=false; echo "  $f: symlinked node through 0777 dir rc=$rc: $err"; }
     rm "$rk/bin/node"; ln -s "$rk/node.real" "$rk/bin/node"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked node to an owned copy rc=$rc"; }
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked node to an owned copy rc=$rc"; }
     rm "$rk/bin/node"; mv "$rk/node.real" "$rk/bin/node"
     echo 'process.exit(0)' > "$rk/hooks/$helper"
     # Every directory on the path, root prefix through RevKit dirs, must be owned and not group/other writable.
@@ -1113,16 +1130,21 @@ test_grok_hooks_real_profile() {
       for mode in 0777 0775 1777; do
         chmod "$mode" "$dir"
         want="$dir"; [[ "$dir" == "$root" ]] && want="$root/"
-        err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
+        guard
         [[ "$rc" == 2 && "$err" == *"$want must be a root-owned directory"* ]] || { ok=false; echo "  $f: ${dir#"$root"} at $mode rc=$rc: $err"; }
         chmod 0755 "$dir"
       done
     done
     # A symlinked directory in the chain is refused.
     mv "$root/usr/local/lib" "$root/usr/local/lib.real"; ln -s "$root/usr/local/lib.real" "$root/usr/local/lib"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked /usr/local/lib rc=$rc"; }
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked /usr/local/lib rc=$rc"; }
     rm "$root/usr/local/lib"; mv "$root/usr/local/lib.real" "$root/usr/local/lib"
-    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: restored allow rc=$rc"; }
+    guard; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: restored allow rc=$rc: $err"; }
+    # A missing or non-executable wrapper blocks (the hook command checks it before calling it).
+    chmod 0644 "$rk/hooks/revkit-guard"
+    guard; [[ "$rc" == 2 && "$err" == "BLOCKED by the $f guard: "*"missing or not executable"* ]] || { ok=false; echo "  $f: non-executable wrapper rc=$rc: $err"; }
+    rm -f "$rk/hooks/revkit-guard"
+    guard; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: missing wrapper rc=$rc"; }
   done
   $ok && pass "$name" || fail "$name"
 }

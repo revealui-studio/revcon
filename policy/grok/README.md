@@ -45,10 +45,18 @@ does not skip deny rules. It blocks, for agent shell commands:
   that starts with `$`. Grok never expands values for matching, so without
   this a variable would hide the real command from every other rule.
   The raw command is also matched for a `$` right after `;`, `&&`, `||` or
-  `|`, because Grok 1.0.44 (rfg's pin) ran `V=x; $V` and
+  `|`, because Grok 1.0.44 ran `V=x; $V` and
   `cd d && $V` live when only the segment rule was present.
-  Over-match: a word ending in `time`, `exec` or `command` right before a `$`
-  argument (`echo runtime $x`), and a regex such as `'a|$'`, are denied too;
+  The same holds for forms Grok cannot split into segments: 1.0.44 ran
+  `true & $V`, `( $V )`, `{ $V; }`, `if true; then $V; fi`,
+  `for i in 1; do $V; done`, `! $V` and `case x in x) $V;; esac` live, so the
+  raw command is also matched for a `$` right after `&`, `(`, `{`, `then`,
+  `do`, `else`, `!` and a `)` case label. 1.0.92 refused all of them as
+  uncheckable even before these rules.
+  Over-match: a word ending in `time`, `exec`, `command`, `then`, `do` or
+  `else` right before a `$` argument (`echo runtime $x`), a `$` right after
+  `(`, `{` or `&` (`awk '{ $1 = "" }'`, `echo $(($x + 1))`), a word `in`
+  followed later by `) $`, and a regex such as `'a|$'`, are denied too;
   `echo $HOME` is not matched by any rule. Grok 1.0.92 still refuses, in a
   headless run, any command it cannot check because a variable is expanded
   (`echo $HOME` included) once any Bash deny rule is present; with an empty
@@ -71,23 +79,53 @@ narrowed further. A path ending in `/su` (`ls /tmp/su`) is denied too.
 
 Two PreToolUse hooks on the shell tool, `nonukes` (no `--no-verify`, force
 push, push to `test` or `main`, `core.hooksPath=/dev/null`) and
-`dirty-checkout-guard` (no branch switch on a dirty working tree). They run
-`/usr/local/lib/revkit/bin/node` on `/usr/local/lib/revkit/hooks/nonukes.js`
-and `dirty-checkout-guard.js`. Hooks from the root-owned `/etc/grok` layer are
+`dirty-checkout-guard` (no branch switch on a dirty working tree). Each runs
+`/usr/bin/env -i PATH=/usr/bin:/bin /usr/local/lib/revkit/bin/node
+/usr/local/lib/revkit/hooks/guard-runner.js /usr/local/lib/revkit/hooks/<script>`
+through `args` (no shell). Hooks from the root-owned `/etc/grok` layer are
 enforced: Grok shows them as `[policy]`, and the agent cannot disable them or
 remove their source.
 
-- The scripts and node must be installed root-owned at those paths before the
-  hooks do anything. A hook that cannot run lets the call through.
-  `failClosed` is not set, because it would also deny every call the hook
-  allows with empty output.
+- `env -i`: a hook inherits the Grok session's environment. Live on 1.0.92,
+  with the earlier form (node run directly), `NODE_OPTIONS=--require=<file>`
+  exported before Grok made node load a file that exits 0, and
+  `ALLOW_DIRTY_CHECKOUT=1` hit the guard's own escape hatch: both turned the
+  dirty-tree deny into an allow. `env -i` starts node with an empty
+  environment plus a fixed `PATH`, so `NODE_OPTIONS`, `NODE_PATH`,
+  `LD_PRELOAD`, `LD_LIBRARY_PATH`, `GIT_DIR` and the escape hatch never reach
+  it. The installer and the test require exactly this form.
+- `guard-runner.js` (shipped by revkit) runs the named script, which must sit
+  in its own directory and be one of the two, as a child process with an
+  8 second deadline. A crash, a timeout, a signal, an exit code other than 0
+  or 2, or any error in the runner itself becomes a deny (exit 2). The hook
+  `timeout` is 10 seconds, so the runner answers first.
+- The runner, scripts and node must be installed root-owned at those paths
+  before the hooks do anything. A hook whose program is missing lets the call
+  through, so revkit `install-grok-policy.sh --check` fails (exit 1,
+  "enforced hooks inactive") when node or a script is missing, not a regular
+  file, not root-owned, group or world writable, or under a parent directory
+  that is not root-owned or is writable, up to `/`. `--install-hooks` copies a
+  real node binary (not a symlink) and the three scripts, pinned by a manifest
+  sha256.
+- Grok 1.0.44 does not run `/etc/grok` hooks at all; 1.0.92 does. `--check`
+  also fails with "enforced hooks inactive" when any Grok binary in use (the
+  one on `PATH`, `~/.grok/bin/grok`, and the agent runtime's pinned grok) is
+  older than 1.0.92.
+- `failClosed` is not set, because it would also deny every call the hook
+  allows with empty output. The runner covers the failure cases instead.
 - `allow_managed_hooks_only = true` (only enforced hooks run) is a later step
   and is not set now. The installer refuses it until then.
-- The installer accepts exactly these two hooks and nothing else.
+- The installer accepts exactly these two hooks and nothing else, types
+  included (a `timeout` of `10.0` is refused).
 - Live: Grok 1.0.92 ran both hooks from a simulated `/etc/grok` and denied
   `git commit --no-verify`, `git commit -n`, `git switch -c` and
-  `git checkout -b` on a dirty tree. Grok 1.0.44 did not run them, so on
-  1.0.44 only the deny rules apply.
+  `git checkout -b` on a dirty tree, also with `NODE_OPTIONS` or
+  `ALLOW_DIRTY_CHECKOUT=1` exported, and allowed a branch switch on a clean
+  tree. Grok 1.0.44 did not run them, so on 1.0.44 only the deny rules apply.
+- Owner steps before the hooks count: bind the agent runtime's grok to 1.0.92
+  or later through its accepted updater, land `dirty-checkout-guard.js` on the
+  hooks repo for review, then run `--install-hooks` with the reviewed manifest
+  sha256.
 
 ## A speed bump, not a boundary
 
@@ -157,9 +195,10 @@ root-owned 0644. It is idempotent and has a check mode that needs no root.
 
 ## Other limits
 
-- With Bash deny rules present, a command Grok cannot split into simple
-  segments (for example `$(...)` or a subshell) asks for approval, and a
-  headless run refuses it.
+- With Bash deny rules present, Grok 1.0.92 asks for approval for a command
+  it cannot split into simple segments (for example `$(...)` or a subshell),
+  and a headless run refuses it. 1.0.44 runs such commands unless a raw rule
+  matches, which is why the variable rules above match the raw command too.
 - Only the root-owned `/etc/grok/requirements.toml` is enforced. A copy
   placed by hand at `$GROK_HOME/requirements.toml` sits in the signed-cache
   slot: `grok inspect` lists its rules, but tool calls are not denied unless
@@ -176,11 +215,12 @@ install.
 Live check before install: Grok 1.0.44 and 1.0.92 ran headless against a local
 stand-in model, with this file at a simulated `/etc/grok` (unprivileged user and
 mount namespace with an overlay on `/etc`; the real `/etc` is not written).
-Of 104 sample commands (85 must-deny, 19 must-run), with the hook scripts
-in place under a simulated `/usr/local/lib/revkit`: 1.0.92 denied all 85 (80
-by a rule, 5 by the enforced hooks) and ran 17 of 19; `echo $HOME` and
+Of 120 sample commands (100 must-deny, 20 must-run, 15 of the deny cases
+the unsplittable forms above), with the runner and hook scripts in place
+under a simulated `/usr/local/lib/revkit`: 1.0.92 denied all 100 (95 by a
+rule, 5 by the enforced hooks) and ran 18 of 20; `echo $HOME` and
 `ls -la $TMPDIR` were refused as uncheckable (not denied by a rule). 1.0.44
-denied 83 by a rule and ran all 19; the 2 it let through are the dirty
+denied 98 by a rule and ran all 20; the 2 it let through are the dirty
 checkout cases, because 1.0.44 does not run the `/etc/grok` hooks. The Read
 and grep tools still read `/usr/local/lib/revkit` on both versions. An
 empty policy let `npm`, `vercel` and `echo $HOME` run. Privilege commands

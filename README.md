@@ -363,8 +363,9 @@ Hook templates never project into `.claude` or `.grok`.
     root that group and other cannot write. Node at
     `/usr/local/lib/revkit/bin/node` must be a real root-owned executable
     copy, not a symlink.
-  - The helper runs with an 8 second limit. Exit 0 allows, 2 blocks, and any
-    other result (crash, timeout) blocks.
+  - The helper runs with a 6 second limit (`timeout -k 1 6`). The Grok hook
+    timeout is 15 seconds, so the wrapper always answers first. Exit 0 allows,
+    2 blocks, and any other result (crash, timeout) blocks.
   - Every failure exits 2 with a BLOCKED reason. A missing or non-executable
     wrapper also blocks, because the hook command checks for it first.
   Linux only.

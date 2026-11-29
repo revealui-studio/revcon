@@ -62,7 +62,7 @@ done
 [ -n "$("$F" "$N" -prune -type f -user 0 ! -perm -020 ! -perm -002 -perm -0100 2>/dev/null)" ] ||
   b "node at $N is missing, not root-owned, not executable, or writable by group or other, so $helper cannot run."
 
-"$T" -k 1 8 "$N" "$H"
+"$T" -k 1 6 "$N" "$H"
 case $? in
   0) exit 0 ;;
   2) exit 2 ;;

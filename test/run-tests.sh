@@ -1053,6 +1053,9 @@ test_grok_hooks_real_profile() {
     helper="nonukes.js"; [[ "$f" == dirty-checkout ]] && helper="dirty-checkout-guard.js"
     cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$target/.revealui/adapters/grok/hooks/$f.json")"
     [[ "$cmd" == *"$installed $f || exit 2" && "$cmd" == "[ -x $installed ] || "* ]] || { ok=false; echo "  $f: command does not call the installed wrapper by literal path"; }
+    to="$(jq -r '.hooks.PreToolUse[0].hooks[0].timeout' "$target/.revealui/adapters/grok/hooks/$f.json")"
+    lim="$(sed -n 's/^"\$T" -k 1 \([0-9][0-9]*\) "\$N" "\$H"$/\1/p' "$wrapper_src")"
+    [[ "$to" == 15 && "$lim" =~ ^[0-9]+$ ]] && (( to > lim + 1 )) || { ok=false; echo "  $f: hook timeout $to is not 15 or not above the wrapper limit $lim plus grace"; }
     # As shipped: no root install on a test machine means a clear block, not a pass.
     if [[ ! -e "$installed" ]]; then
       rc=0; err="$(sh -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?

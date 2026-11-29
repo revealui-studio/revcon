@@ -4,6 +4,7 @@
 installed at `/etc/grok/requirements.toml`. It applies to every account on the
 machine, including the locked-down agent account that launcher sessions run
 as, because Grok Build reads the root-owned `/etc/grok` layer for every user.
+It also applies to the owner's own interactive `grok`, by design.
 
 ## What it does
 
@@ -12,17 +13,64 @@ It adds deny rules only. Deny beats ask and allow from every other layer
 does not skip deny rules. It blocks, for agent shell commands:
 
 - npm and npx in any form (pnpm only)
-- hook skips: `--no-verify`, `HUSKY=0`, `git commit -n`, `core.hooksPath` overrides
-- force-push, including `--force-with-lease`, `+refspec` and `--mirror`
+- hook skips: `--no-verify` and its abbreviations, `HUSKY=` in any form,
+  `git commit -n` (clusters up to three letters), any `core.hooksPath`
+  mention, and `GIT_CONFIG_*` environment overrides
+- force-push, including `--force-with-lease`, `-f` clusters, `+refspec`,
+  `--mirror` and abbreviations; direct pushes naming `main` or `test`
 - every rebase form, including `git pull --rebase`
-- agent merges through `gh pr merge` or the merge API
-- hosting env changes and deploys, including a bare `vercel` (exact match,
-  so read-only subcommands still run)
-- every Fly CLI command (`fly`, `flyctl`)
-- Neon CLI deletes (branches, projects, databases, roles)
-- `git reset --hard`
+- working-tree destroyers: `git reset --hard`, `git checkout -f` or `-- .`,
+  `git restore .`, `git clean`, `git stash drop|clear`, `git switch -f` or
+  `--discard-changes`
+- agent merges: `gh pr merge`, gh aliases and extensions, the REST merge
+  endpoints with any client (gh, curl), GraphQL merge mutations and GraphQL
+  queries read from a file
+- every Vercel CLI call (`vercel`, `vc`, through pnpm, npx or a bin path).
+  Vercel reads go through the Vercel MCP read tools instead.
+- every Fly CLI call (`fly`, `flyctl`) and Railway CLI call
+- Neon CLI deletes, branch reset and restore, credentialed connection
+  strings (`connection-string`, alias `cs`), IP allowlist and VPC changes
 - `revvault get` (secrets reach a session through the launcher only)
-- `sudo`
+- `sudo`, `su`, `doas`, `pkexec`, `run0`, and `eval`
+
+High-value rules start with `*` so they match anywhere in a command. That
+covers absolute paths and wrappers the matcher does not peel (`command`,
+`exec`, `xargs`, `nohup`, `time`). The cost is that a command which only
+mentions one of these words in an argument or a commit message is denied
+too. That is accepted.
+
+## A speed bump, not a boundary
+
+Shell deny rules stop the common spellings an agent reaches for. They do not
+stop script indirection (`python -c`, `node -e`, a script the agent writes,
+a `package.json` script), and they do not see MCP tools. The real boundaries
+are:
+
+- branch rulesets on GitHub (owner review, signed commits, merge in the web UI)
+- token scopes on the agent account (no merge or admin rights)
+- no sudo for the agent account
+- vault custody (secrets reach a session only through the launcher)
+
+## MCP tools are not covered
+
+Rules here are `Bash(...)` rules and match only Grok's shell tool. An MCP
+tool that merges a PR (for example a GitHub MCP merge tool), deploys,
+promotes, or changes env (for example Vercel MCP write tools) is not stopped
+by this policy. That is a separate fix: `MCPTool(server__tool)` deny rules in
+this file, with exact server names from `grok inspect --json` on the agent
+account, plus installer validator support for them.
+
+## Not done here, and why
+
+- `Edit(**/.git/config)`, `Edit(**/.git/hooks/**)`, `Edit(**/.gitconfig)`:
+  with any Read or Edit deny rule present, Grok refuses in headless runs (and
+  prompts interactively for) every shell command whose touched files it
+  cannot tell, such as `rg` or `grep -r`. That would break normal agent work,
+  so this needs a PreToolUse hook instead.
+- `git commit -n` clusters longer than three letters (`-avsn`): globs cannot
+  match them without denying ordinary messages. Hook.
+- A plain `git push` with no refspec while on `main` or `test`: not visible
+  to a rule. Branch rulesets cover it.
 
 ## Format source
 
@@ -39,28 +87,30 @@ Grok Build 1.0.92 user guide, shipped with the CLI and extracted to
 ## Install and check
 
 The installer lives in revkit: `scripts/install-grok-policy.sh`. It reads this
-file from a reviewed git ref (default `origin/test`), validates it, and writes
-it root-owned 0644. It is idempotent and has a check mode that needs no root.
+file from a reviewed remote-tracking ref (default `refs/remotes/origin/test`),
+validates it, requires the reviewed sha256 for an install, and writes it
+root-owned 0644. It is idempotent and has a check mode that needs no root.
 
-## Limits
+## Other limits
 
-- Rules match the commands Grok runs through its shell tool. A script that
-  calls npm internally is not seen.
-- Grok cannot tell whether a branch was pushed, so all rebases are denied.
-- There is no exact-match rule syntax. Bare `vercel`, `vc` and `fly` use a
-  leading glob class (`[v]ercel`): it never matches as a prefix and as a glob
-  matches only the whole command. This follows the documented matcher and
-  must be confirmed in a live session after install. If it does not hold,
-  move bare `vercel` to a PreToolUse hook.
-- Rules cover the shell tool only. MCP tools (for example a GitHub MCP merge
-  tool) are not covered by shell deny rules and need `MCPTool(...)` rules or
-  a hook as a separate fix.
 - With Bash deny rules present, a command Grok cannot split into simple
   segments (for example `$(...)` or a subshell) asks for approval, and a
   headless run refuses it.
+- Only the root-owned `/etc/grok/requirements.toml` is enforced. A copy
+  placed by hand at `$GROK_HOME/requirements.toml` sits in the signed-cache
+  slot: `grok inspect` lists its rules, but tool calls are not denied unless
+  the file matches the signature the deployment sync wrote. Seen with 1.0.44
+  and 1.0.92. Do not test or install the policy there.
 
 ## Test
 
 `python3 test/grok-policy.test.py` checks structure (tighten only), runs a
 local model of the documented matching rules over deny and pass cases, and
-checks for em dashes. The authoritative check is a live session after install.
+checks for em and en dashes. The authoritative check is a live session after
+install.
+
+Live check before install: Grok 1.0.44 and 1.0.92 ran headless against a local
+stand-in model, with this file at a simulated `/etc/grok` (unprivileged user and
+mount namespace with an overlay on `/etc`; the real `/etc` is not written).
+45 of 45 sample commands matched (39 denied, 6 allowed), and an empty policy
+let `npm` and `vercel` run.

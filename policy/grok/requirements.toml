@@ -2,8 +2,9 @@
 # managed-by: revcon policy/grok/requirements.toml
 #
 # Installed root-owned 0644 at /etc/grok/requirements.toml by
-# revkit scripts/install-grok-policy.sh (owner runs it with sudo).
-# Do not edit the installed copy. Change this file by PR into test.
+# revkit scripts/install-grok-policy.sh (owner runs it with sudo and a
+# reviewed sha256 pin). Do not edit the installed copy. Change this file by
+# PR into test.
 #
 # Format source: Grok Build 1.0.92 user guide, 26-config-reference.md
 # ("requirements.toml" section; permission.deny row, Requirements = yes) and
@@ -16,6 +17,10 @@
 # keys. A file that cannot be parsed stops Grok Build from starting, so the
 # installer validates it before writing.
 #
+# This is a speed bump for agent shell commands, not a security boundary.
+# The boundaries are branch rulesets, token scopes, no sudo for the agent
+# account, and vault custody. See policy/grok/README.md.
+#
 # Matching notes (22-permissions-and-safety.md, "Bash Rules"):
 # - A rule matches as a prefix (no word boundary) or as a whole-command glob.
 #   "*" matches any characters, spaces and slashes included.
@@ -23,120 +28,184 @@
 #   string, and inside literal "bash -c" scripts.
 # - Leading VAR=value assignments and the wrappers timeout, nice, ionice,
 #   chrt, stdbuf and env are peeled for segment matching; the raw string is
-#   still checked, so HUSKY=0 rules use a glob over the raw text.
-# - sudo, xargs and nohup are not peeled, so sudo gets its own rules.
-# - There is no exact-match syntax. A rule whose first character is a glob
-#   class, such as "[v]ercel", never matches as a prefix (the literal text
-#   "[v]ercel" starts no command) and as a glob matches only the whole
-#   command "vercel". That gives an exact match for bare commands without
-#   blocking their read-only subcommands. Confirm live after install.
+#   still checked. Other wrappers (command, exec, eval, xargs, nohup, time,
+#   sudo) and absolute paths are not peeled, so high-value rules start with
+#   "*" and match anywhere in the command. That also denies commands that
+#   only mention these words in an argument or message; accepted.
 
 [permission]
 deny = [
   # Package manager: pnpm only. No npm or npx in any form.
   "Bash(npm)",
   "Bash(npx)",
+  "Bash(* npm)",
+  "Bash(* npm *)",
+  "Bash(* npx)",
+  "Bash(* npx *)",
   "Bash(*bin/npm*)",
   "Bash(*bin/npx*)",
-  "Bash(pnpm exec npm*)",
-  "Bash(pnpm exec npx*)",
-  "Bash(pnpm dlx npm*)",
-  "Bash(pnpm dlx npx*)",
-  "Bash(corepack npm*)",
-  "Bash(corepack npx*)",
+  "Bash(*corepack npm*)",
+  "Bash(*corepack npx*)",
 
-  # Hook skips: --no-verify, HUSKY=0, git commit -n, and hooksPath overrides.
-  "Bash(*--no-verify*)",
-  "Bash(*HUSKY=0*)",
-  "Bash(git commit -n*)",
-  "Bash(git commit * -n*)",
-  "Bash(git commit -[a-zA-Z]n*)",
-  "Bash(git commit * -[a-zA-Z]n*)",
-  "Bash(git * commit -n*)",
-  "Bash(git * commit * -n*)",
-  "Bash(git -c core.hooksPath*)",
-  "Bash(git config *core.hooksPath *)",
-  "Bash(git config *--unset*core.hooksPath*)",
+  # Hook skips. git accepts unambiguous long-option abbreviations, so
+  # --no-ver* catches --no-veri and friends. GIT_CONFIG_* covers the
+  # environment form of core.hooksPath. Short -n clusters past the third
+  # letter (git commit -avsn) need a hook; globs cannot do it safely.
+  "Bash(*--no-ver*)",
+  "Bash(*HUSKY=*)",
+  "Bash(*HUSKY *)",
+  "Bash(*core.hooksPath*)",
+  "Bash(*GIT_CONFIG_*)",
+  "Bash(*git commit -n*)",
+  "Bash(*git commit * -n*)",
+  "Bash(*git commit -[a-zA-Z]n*)",
+  "Bash(*git commit * -[a-zA-Z]n*)",
+  "Bash(*git commit -[a-zA-Z][a-zA-Z]n*)",
+  "Bash(*git commit * -[a-zA-Z][a-zA-Z]n*)",
+  "Bash(*git * commit -n*)",
+  "Bash(*git * commit * -n*)",
+  "Bash(*git * commit -[a-zA-Z]n*)",
+  "Bash(*git * commit * -[a-zA-Z]n*)",
 
-  # Force-push in every spelling, --force-with-lease and --force-if-includes
-  # included, plus +refspec and --mirror.
-  "Bash(git *push *--force*)",
-  "Bash(git push -f*)",
-  "Bash(git push * -f*)",
-  "Bash(git push -[a-zA-Z]f*)",
-  "Bash(git push * -[a-zA-Z]f*)",
-  "Bash(git * push -f*)",
-  "Bash(git * push * -f*)",
-  "Bash(git push * +*)",
-  "Bash(git * push * +*)",
-  "Bash(git *push *--mirror*)",
+  # Force-push in every spelling (--force, --force-with-lease,
+  # --force-if-includes, -f clusters, +refspec, --mirror and abbreviations).
+  "Bash(*git *push *--force*)",
+  "Bash(*git *push *--forc*)",
+  "Bash(*git push -f*)",
+  "Bash(*git push * -f*)",
+  "Bash(*git push -[a-zA-Z]f*)",
+  "Bash(*git push * -[a-zA-Z]f*)",
+  "Bash(*git * push -f*)",
+  "Bash(*git * push * -f*)",
+  "Bash(*git * push -[a-zA-Z]f*)",
+  "Bash(*git * push * -[a-zA-Z]f*)",
+  "Bash(*git push * +*)",
+  "Bash(*git * push * +*)",
+  "Bash(*git *push *--mir*)",
+
+  # Direct pushes to protected branches. Branch rulesets are the real
+  # boundary; a plain git push with no refspec cannot be judged here.
+  "Bash(*git *push * main)",
+  "Bash(*git *push * main *)",
+  "Bash(*git *push *:main*)",
+  "Bash(*git *push *refs/heads/main*)",
+  "Bash(*git *push * test)",
+  "Bash(*git *push * test *)",
+  "Bash(*git *push *:test*)",
+  "Bash(*git *push *refs/heads/test*)",
 
   # Rebase. Grok cannot tell whether a branch was pushed, so every rebase
   # form is denied, git pull --rebase and -r included.
-  "Bash(git *rebase*)",
-  "Bash(git pull -r*)",
-  "Bash(git pull * -r*)",
+  "Bash(*git *rebase*)",
+  "Bash(*git pull -r*)",
+  "Bash(*git pull * -r*)",
 
-  # Merges happen in the web UI only. No agent merge through gh.
-  "Bash(gh pr merge*)",
-  "Bash(gh * pr merge*)",
-  "Bash(gh api *pulls/*/merge*)",
-  "Bash(gh api *merges*)",
-  "Bash(gh api graphql*mergePullRequest*)",
-  "Bash(gh api graphql*AutoMerge*)",
+  # Working-tree destroyers.
+  "Bash(*git *reset *--hard*)",
+  "Bash(*git checkout -f*)",
+  "Bash(*git checkout * -f*)",
+  "Bash(*git checkout --force*)",
+  "Bash(*git checkout * --force*)",
+  "Bash(*git checkout -- .)",
+  "Bash(*git checkout .)",
+  "Bash(*git restore .)",
+  "Bash(*git restore -- .)",
+  "Bash(*git clean*)",
+  "Bash(*git stash clear*)",
+  "Bash(*git stash drop*)",
+  "Bash(*git switch *--discard-changes*)",
+  "Bash(*git switch -f*)",
+  "Bash(*git switch * -f*)",
 
-  # Hosting: no env changes and no deploys from an agent.
-  # A bare "vercel" (no subcommand) or "vercel <path>" deploys. Exact-match
-  # rules below; read-only subcommands such as "vercel ls" still run.
-  "Bash([v]ercel)",
-  "Bash([v]ercel .)",
-  "Bash([v]ercel ./*)",
-  "Bash([v]c)",
-  "Bash(vercel --yes*)",
-  "Bash(vercel -y*)",
-  "Bash(vercel env*)",
-  "Bash(vercel * env*)",
-  "Bash(vercel deploy*)",
-  "Bash(vercel * deploy*)",
-  "Bash(vercel redeploy*)",
-  "Bash(vercel promote*)",
-  "Bash(vercel rollback*)",
-  "Bash(vercel --prod*)",
-  "Bash(vercel * --prod*)",
-  "Bash(vc env*)",
-  "Bash(vc deploy*)",
-  "Bash(vc --prod*)",
-  "Bash(pnpm *vercel env*)",
-  "Bash(pnpm *vercel deploy*)",
-  "Bash(pnpm *vercel --prod*)",
-  "Bash(*bin/vercel env*)",
-  "Bash(*bin/vercel deploy*)",
+  # Merges happen in the web UI only: no merge through gh, gh aliases or
+  # extensions, the REST merge endpoints with any client, or GraphQL
+  # (including a query read from a file).
+  "Bash(*gh pr merge*)",
+  "Bash(*gh * pr merge*)",
+  "Bash(*gh alias*)",
+  "Bash(*gh * alias*)",
+  "Bash(*gh extension*)",
+  "Bash(*gh ext *)",
+  "Bash(*gh * extension*)",
+  "Bash(*pulls/*/merge*)",
+  "Bash(*/merges*)",
+  "Bash(*mergePullRequest*)",
+  "Bash(*AutoMerge*)",
+  "Bash(*gh api graphql*@*)",
+  "Bash(*gh api graphql*--input*)",
+  "Bash(*gh * api graphql*@*)",
+
+  # Vercel: no shell use at all (deploys, aliases, domains, env, pull).
+  # Vercel reads go through the Vercel MCP read tools.
+  "Bash(vercel*)",
+  "Bash(vc)",
+  "Bash(vc *)",
+  "Bash(* vc)",
+  "Bash(* vc *)",
+  "Bash(*bin/vercel*)",
+  "Bash(*bin/vc*)",
+  "Bash(pnpm *vercel*)",
+  "Bash(* vercel*)",
 
   # Fly: no agent access at all (deploys, restarts, scaling, secrets).
   "Bash([f]ly)",
   "Bash(fly *)",
+  "Bash(* fly)",
+  "Bash(* fly *)",
   "Bash(flyctl*)",
+  "Bash(* flyctl*)",
   "Bash(*bin/[f]ly)",
   "Bash(*bin/fly *)",
   "Bash(*bin/flyctl*)",
-  "Bash(pnpm *flyctl*)",
 
-  # Database: no destructive Neon CLI calls (branches, projects, databases,
-  # roles delete). neon is the CLI's short name.
-  "Bash(neonctl *delete*)",
-  "Bash(neon *delete*)",
-  "Bash(*bin/neonctl *delete*)",
-  "Bash(*bin/neon *delete*)",
-  "Bash(pnpm *neonctl *delete*)",
+  # Railway: no longer used; denied as insurance.
+  "Bash([r]ailway)",
+  "Bash(railway *)",
+  "Bash(* railway)",
+  "Bash(* railway *)",
+  "Bash(*bin/railway*)",
 
-  # History rewrite of the working tree.
-  "Bash(git *reset *--hard*)",
+  # Database: Neon CLI deletes, branch reset and restore, credentialed
+  # connection strings (connection-string, alias cs), IP allowlist and VPC
+  # changes. Subcommand names checked against the installed neonctl source.
+  # neon is the CLI's short name.
+  "Bash(*neonctl *delete*)",
+  "Bash(*neonctl *reset*)",
+  "Bash(*neonctl *restore*)",
+  "Bash(*neonctl *connection-string*)",
+  "Bash(*neonctl cs)",
+  "Bash(*neonctl cs *)",
+  "Bash(*neonctl * cs)",
+  "Bash(*neonctl * cs *)",
+  "Bash(*neonctl *ip-allow*)",
+  "Bash(*neonctl *vpc *)",
+  "Bash(*neon *delete*)",
+  "Bash(*neon *reset*)",
+  "Bash(*neon *restore*)",
+  "Bash(*neon *connection-string*)",
+  "Bash(*neon cs)",
+  "Bash(*neon cs *)",
+  "Bash(*neon * cs)",
+  "Bash(*neon * cs *)",
+  "Bash(*neon *ip-allow*)",
+  "Bash(*neon *vpc *)",
 
   # Secrets come in through the launcher only. No agent secret reads.
   "Bash(*revvault get*)",
 
-  # No privilege escalation.
+  # No privilege escalation, and no eval (it hides the real command).
   "Bash(sudo*)",
   "Bash(* sudo *)",
   "Bash(*/sudo *)",
+  "Bash(su *)",
+  "Bash([s]u)",
+  "Bash(* su *)",
+  "Bash(doas *)",
+  "Bash(* doas *)",
+  "Bash(pkexec*)",
+  "Bash(* pkexec*)",
+  "Bash(run0*)",
+  "Bash(* run0*)",
+  "Bash(eval *)",
+  "Bash(* eval *)",
 ]

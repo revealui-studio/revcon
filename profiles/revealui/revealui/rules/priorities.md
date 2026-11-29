@@ -8,7 +8,7 @@ The in-repo `docs/MASTER_PLAN.md` is a retired public pointer stub, not the plan
 of record. If a task is not listed on TRACKER or an open gap/lane, do not work
 on it without explicit user approval.
 
-## Current Phase: Phase 3 — Post-Launch
+## Current Phase: Phase 3 (Post-Launch)
 
 RevealUI is launched. Work now includes:
 1. Security fixes (CodeQL alerts, regex safety, sanitization)
@@ -25,7 +25,7 @@ RevealUI is launched. Work now includes:
 - ALL agents share the hub master plan as their single source of truth
 - Before making architectural decisions, check the workboard (`.revealui/workboard.md`) for other active agents
 - If another agent is working on a related area, coordinate via the workboard Context section
-- NEVER create plan documents outside of the hub master plan — ephemeral session plans are OK but must not be treated as durable
+- NEVER create plan documents outside of the hub master plan, ephemeral session plans are OK but must not be treated as durable
 
 ## When in Doubt
 

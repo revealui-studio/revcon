@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-tests.sh — Behavioral test harness for link.sh / unlink.sh / status.sh.
+# run-tests.sh: Behavioral test harness for link.sh / unlink.sh / status.sh.
 #
 # Plain bash, no bats or other new dependencies. Every scenario runs against
 # a mktemp-based fake HOME and mktemp-based fake target/repo directories, so
@@ -691,14 +691,14 @@ test_native_policy_manifest_admission() {
 }
 
 test_native_policy_real_profile() {
-  local name="canonical14 fleet rules materialize natively with exact provenance"
+  local name="canonical15 fleet rules materialize natively with exact provenance"
   setup_fixture_repo
   mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui"
   cp -R "$REPO_ROOT/profiles/revealfleet/revealui/rules" "$FIXTURE_REVCON/profiles/revealfleet/revealui/"
   local target="$TMP_ROOT/native-real-profile" ok=true
   mkdir -p "$target"
   run_script link.sh --target "$target" --profile revealfleet --editor revealui --mode copy >/dev/null 2>&1 || ok=false
-  jq -e '.editor == "revealui" and (.files | length == 14) and all(.files | to_entries[]; (.key | startswith("content/rules/")) and (.value.source | startswith("profiles/revealfleet/revealui/rules/")))' "$target/.revealui/.revcon-manifest.json" >/dev/null || ok=false
+  jq -e '.editor == "revealui" and (.files | length == 15) and all(.files | to_entries[]; (.key | startswith("content/rules/")) and (.value.source | startswith("profiles/revealfleet/revealui/rules/")))' "$target/.revealui/.revcon-manifest.json" >/dev/null || ok=false
   run_script status.sh --target "$target" --editor revealui --verify >/dev/null 2>&1 || ok=false
   [[ -f "$target/.claude/.generated-from" && -f "$target/.grok/.generated-from" ]] || ok=false
   $ok && pass "$name" || fail "$name"
@@ -947,12 +947,117 @@ test_projection_preserves_handwritten_files() {
   done
 }
 
+# ---------------------------------------------------------------------------
+# Grok hook templates (profiles/<p>/adapters/grok/hooks)
+# ---------------------------------------------------------------------------
+setup_hook_fixture() {
+  setup_fixture_repo
+  mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules" "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks"
+  echo 'native fleet policy' > "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/policy.md"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true","timeout":10}]}]}}' \
+    > "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks/nonukes.json"
+}
+
+test_grok_hooks_distribution() {
+  local name="grok hook templates copy to .revealui/adapters/grok with manifest, idempotence, preservation and lockstep"
+  setup_hook_fixture
+  local target="$TMP_ROOT/grok-hooks" ok=true out before after manifest hooks
+  mkdir -p "$target/.revealui/adapters/grok/hooks"
+  git -C "$target" init -q
+  # A project-owned hook (another generator) must be left alone.
+  echo '{"hooks":{"SessionStart":[]}}' > "$target/.revealui/adapters/grok/hooks/session-start.json"
+  git -C "$target" add -A
+  run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1 || ok=false
+  hooks="$target/.revealui/adapters/grok/hooks"
+  manifest="$target/.revealui/adapters/grok/.revcon-manifest.json"
+  cmp -s "$hooks/nonukes.json" "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks/nonukes.json" || ok=false
+  jq -e '.mode == "copy" and .editor == "grok-hooks" and (.files | keys == ["hooks/nonukes.json"]) and .files["hooks/nonukes.json"].source == "profiles/revealfleet/adapters/grok/hooks/nonukes.json"' "$manifest" >/dev/null || ok=false
+  [[ ! -e "$target/.grok/hooks" && ! -e "$target/.claude/hooks" && ! -e "$target/.revealui/content/adapters" ]] || ok=false
+  [[ "$(cat "$hooks/session-start.json")" == '{"hooks":{"SessionStart":[]}}' ]] || ok=false
+  before="$(cat "$manifest")"
+  out="$(run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy 2>&1)" || ok=false
+  after="$(cat "$manifest")"
+  [[ "$before" == "$after" && "$out" == *"0 copied"* ]] || ok=false
+  git -C "$target" add -A
+  bash "$REPO_ROOT/scripts/verify-copy-lockstep.sh" --target "$target" --dot .revealui/adapters/grok >/dev/null 2>&1 || ok=false
+  # A hand edit fails the gate and is preserved by the next link.
+  echo '{"hooks":{"PreToolUse":[]}}' > "$hooks/nonukes.json"
+  if bash "$REPO_ROOT/scripts/verify-copy-lockstep.sh" --target "$target" --dot .revealui/adapters/grok >/dev/null 2>&1; then ok=false; fi
+  out="$(run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy 2>&1)" || ok=false
+  [[ "$out" == *"[skip] nonukes.json"* && "$(cat "$hooks/nonukes.json")" == '{"hooks":{"PreToolUse":[]}}' ]] || ok=false
+  # A template update replaces an unmodified owned copy.
+  run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1 || true
+  cp "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks/nonukes.json" "$hooks/nonukes.json"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"false","timeout":10}]}]}}' \
+    > "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks/nonukes.json"
+  run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1 || ok=false
+  cmp -s "$hooks/nonukes.json" "$FIXTURE_REVCON/profiles/revealfleet/adapters/grok/hooks/nonukes.json" || ok=false
+  # Symlink mode never writes hook templates.
+  local target2="$TMP_ROOT/grok-hooks-symlink"
+  mkdir -p "$target2"
+  out="$(run_script link.sh --target "$target2" --profile revealfleet --editor grok --mode symlink 2>&1)" || ok=false
+  [[ "$out" == *"[grok-hooks] skipped"* && ! -e "$target2/.revealui/adapters" ]] || ok=false
+  $ok && pass "$name" || fail "$name"
+}
+
+test_grok_hooks_admission() {
+  local name="grok hook sources fail closed before target mutation"
+  local case_name target out ok=true src
+  for case_name in symlink name dir json; do
+    setup_hook_fixture
+    src="$FIXTURE_REVCON/profiles/revealfleet/adapters"
+    case "$case_name" in
+      symlink) ln -s "$src/grok/hooks/nonukes.json" "$src/grok/hooks/pre-tool.json" ;;
+      name) echo '{"hooks":{"x":[]}}' > "$src/grok/hooks/other.json" ;;
+      dir) mkdir -p "$src/claude" ;;
+      json) echo 'not json' > "$src/grok/hooks/dirty-checkout.json" ;;
+    esac
+    target="$TMP_ROOT/grok-hooks-admit-$case_name"
+    mkdir -p "$target"
+    if out="$(run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy 2>&1)"; then ok=false; fi
+    [[ ! -e "$target/.revealui" && ! -e "$target/.grok" && ! -e "$target/.claude" ]] || { ok=false; echo "  mutated on $case_name: $out"; }
+  done
+  setup_hook_fixture
+  target="$TMP_ROOT/grok-hooks-admit-manifest"
+  mkdir -p "$target/.revealui/adapters/grok"
+  echo '{"mode":"copy","editor":"grok-hooks","files":{"../x.json":{"source":"s","sha256":"0"}}}' > "$target/.revealui/adapters/grok/.revcon-manifest.json"
+  if run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1; then ok=false; fi
+  [[ ! -e "$target/.revealui/adapters/grok/hooks/nonukes.json" ]] || ok=false
+  $ok && pass "$name" || fail "$name"
+}
+
+test_grok_hooks_real_profile() {
+  local name="canonical fleet hook templates are public-safe and fail closed when the guard is missing"
+  setup_fixture_repo
+  mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui" "$FIXTURE_REVCON/profiles/revealfleet/adapters"
+  cp -R "$REPO_ROOT/profiles/revealfleet/revealui/rules" "$FIXTURE_REVCON/profiles/revealfleet/revealui/"
+  cp -R "$REPO_ROOT/profiles/revealfleet/adapters/grok" "$FIXTURE_REVCON/profiles/revealfleet/adapters/"
+  local target="$TMP_ROOT/grok-hooks-real" ok=true f cmd rc fake_home
+  mkdir -p "$target"
+  run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1 || ok=false
+  jq -e '(.files | keys) == ["hooks/cap-tool-output.json","hooks/dirty-checkout.json","hooks/nonukes.json"]' "$target/.revealui/adapters/grok/.revcon-manifest.json" >/dev/null || ok=false
+  for f in "$target/.revealui/adapters/grok/hooks/"*.json; do
+    if grep -qE '\.jv|HOME/revealfleet|REVEALFLEET_ROOT|\|\| true' "$f"; then ok=false; echo "  private path or swallowed exit in $(basename "$f")"; fi
+  done
+  fake_home="$(mktemp -d "$TMP_ROOT/hookhome.XXXXXX")"
+  for f in nonukes dirty-checkout; do
+    cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$target/.revealui/adapters/grok/hooks/$f.json")"
+    rc=0
+    HOME="$fake_home" bash -c "$cmd" </dev/null >/dev/null 2>&1 || rc=$?
+    [[ "$rc" == 2 ]] || { ok=false; echo "  $f did not fail closed (rc=$rc)"; }
+  done
+  $ok && pass "$name" || fail "$name"
+}
+
 # Run all scenarios
 # ---------------------------------------------------------------------------
 test_native_policy_requires_content
 test_native_policy_distribution
 test_native_policy_manifest_admission
 test_native_policy_real_profile
+test_grok_hooks_distribution
+test_grok_hooks_admission
+test_grok_hooks_real_profile
 test_native_unlink_rejects_manifest_escape
 test_vendor_unlink_rejects_parent_escape
 test_vendor_unlink_rejects_symlink_escape

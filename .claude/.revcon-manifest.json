@@ -13,12 +13,12 @@
     },
     "rules/disposition-actions.md": {
       "generatedFrom": ".revealui/content/rules/disposition-actions.md",
-      "sha256": "07facd55e3307eb2ad6a71eab84e2e6c2de92ede36ac3aa6b52c0755e6d3881b",
+      "sha256": "e684c0bfe06cc3e9bc35b760d3eaa2a5db76d5797038d36d119b83e23dbaf27a",
       "source": "profiles/revealfleet/revealui/rules/disposition-actions.md"
     },
     "rules/durable-solutions.md": {
       "generatedFrom": ".revealui/content/rules/durable-solutions.md",
-      "sha256": "feb14a88fe7da1ede65610fc8b6ef27d7c1aef1d5b62371f6ba495599d543ea1",
+      "sha256": "50ac37fea381302f0d0ac681b5a0b9061b2adbd3e30ea95b8a53f81f12100365",
       "source": "profiles/revealfleet/revealui/rules/durable-solutions.md"
     },
     "rules/exhaustive.md": {
@@ -28,47 +28,52 @@
     },
     "rules/extend-before-create.md": {
       "generatedFrom": ".revealui/content/rules/extend-before-create.md",
-      "sha256": "3145429dc39a4111e406d021f6cd64e40e6c48d478933c3382b65f12f109f085",
+      "sha256": "b9d205712ef435d405fbe475ff23c4991e0a3747a097d355c8fff6fce4a4395d",
       "source": "profiles/revealfleet/revealui/rules/extend-before-create.md"
     },
     "rules/git.md": {
       "generatedFrom": ".revealui/content/rules/git.md",
-      "sha256": "1cb056d5b75294bfea3780a7994ba11861a698a46a70f4064ecd08c07fb689b5",
+      "sha256": "af7d18876e818667cf7cdb43e846d7c76897b0b62f18a550c70af443c0548aba",
       "source": "profiles/revealfleet/revealui/rules/git.md"
     },
     "rules/model-allocation.md": {
       "generatedFrom": ".revealui/content/rules/model-allocation.md",
-      "sha256": "f1dfdb6f02f4778514501aad25e176d2f2e69685864fad643e5e1ad5311154fb",
+      "sha256": "ac32a1cccda69373d603ba34ac2947522394a647e32bfd3e1078a750922dffe9",
       "source": "profiles/revealfleet/revealui/rules/model-allocation.md"
     },
     "rules/no-em-dashes.md": {
       "generatedFrom": ".revealui/content/rules/no-em-dashes.md",
-      "sha256": "07ef00f4e8f317f2e890d156c93ff12aaae8ad300ea70fc9b68304ed01d02223",
+      "sha256": "986c11bb012c81bbaa0eed675663fba1070e48ed4c0d81083b25c87f0dc36de0",
       "source": "profiles/revealfleet/revealui/rules/no-em-dashes.md"
     },
     "rules/opensrc.md": {
       "generatedFrom": ".revealui/content/rules/opensrc.md",
-      "sha256": "9bf4195b3eea45434bc3aa44b93ca391380323ee0f4243068f885b725bf85e35",
+      "sha256": "99e59b54fda11a0a316a2e4e186252bc6fb1b385358573591e85fd43fc5758fa",
       "source": "profiles/revealfleet/revealui/rules/opensrc.md"
     },
     "rules/planning.md": {
       "generatedFrom": ".revealui/content/rules/planning.md",
-      "sha256": "8f281218328de88a22214bc32f6a9bf8ff95fda9557ee0b47660f5417b862a3d",
+      "sha256": "2011e061b6344d6db1f91f1cdb20b43061c897f07941795676b64feebd7aeef3",
       "source": "profiles/revealfleet/revealui/rules/planning.md"
+    },
+    "rules/pnpm-only.md": {
+      "generatedFrom": ".revealui/content/rules/pnpm-only.md",
+      "sha256": "fdd6c38a35d1440e6b15f93408876da8447798a44bf3d15b6ac851ec0e401d74",
+      "source": "profiles/revealfleet/revealui/rules/pnpm-only.md"
     },
     "rules/secrets.md": {
       "generatedFrom": ".revealui/content/rules/secrets.md",
-      "sha256": "3d72f84e65107a4caeb58601b8edb3a03bf59cc338308c812a8fc270d93d612c",
+      "sha256": "5567b3fb59237634c0726550938272efd320dd45ec6c51811d79213eafa7bbad",
       "source": "profiles/revealfleet/revealui/rules/secrets.md"
     },
     "rules/temp-scripts.md": {
       "generatedFrom": ".revealui/content/rules/temp-scripts.md",
-      "sha256": "43e20e8b37726b2796768f28bd5daf071c347fdad8fcc5ee4d0ed62f571c297a",
+      "sha256": "7d2d19d94ab45edfed74048de52bc3ab9c74b71a049d4698174d34fe6a75a92e",
       "source": "profiles/revealfleet/revealui/rules/temp-scripts.md"
     },
     "rules/token-economy.md": {
       "generatedFrom": ".revealui/content/rules/token-economy.md",
-      "sha256": "c421b8e78bee5f9d3e4006a587ba93c1c1b77b62dfddef80666a1f10d84d7f49",
+      "sha256": "8bfb04e3b84dcbfe41521b1d45aaed0040b77b3488d44cd4fd34395e04427612",
       "source": "profiles/revealfleet/revealui/rules/token-economy.md"
     }
   },

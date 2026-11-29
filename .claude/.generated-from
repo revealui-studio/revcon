@@ -10,6 +10,7 @@ rules/model-allocation.md generated from .revealui/content/rules/model-allocatio
 rules/no-em-dashes.md generated from .revealui/content/rules/no-em-dashes.md
 rules/opensrc.md generated from .revealui/content/rules/opensrc.md
 rules/planning.md generated from .revealui/content/rules/planning.md
+rules/pnpm-only.md generated from .revealui/content/rules/pnpm-only.md
 rules/secrets.md generated from .revealui/content/rules/secrets.md
 rules/temp-scripts.md generated from .revealui/content/rules/temp-scripts.md
 rules/token-economy.md generated from .revealui/content/rules/token-economy.md

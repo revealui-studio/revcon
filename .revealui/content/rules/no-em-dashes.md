@@ -1,24 +1,34 @@
-# No Em Dashes in Copy
+# No Em Dashes
 
-**Status:** convention. Applies to all customer-facing or public-facing text.
+**Status:** HARDLINE. Owner lock. No exceptions.
 
 ## The rule
 
-Never use an em dash in copy: marketing site copy, UI strings, product
-surfaces, docs prose, blog posts, emails, README headlines, pricing pages,
-onboarding text, and anything a customer or prospect reads.
+Never write the em dash character (U+2014) anywhere: rules, skills, docs,
+README files, commit messages, PR titles and bodies, issue comments, UI
+strings, marketing copy, emails, and agent chat. Its HTML entity forms (the
+named `mdash` entity and the numeric 8212 or hex 2014 references) count as
+the same character.
+
+When a rule or doc has to name the character, write `em dash (U+2014)`
+instead of the character itself.
 
 ## Replacement
 
-Remove the dash and separate the clauses with a plain space, a period, or let
-a layout's line break do the separation. Do not substitute a colon or
-semicolon for an em dash by default; if a plain space would garble the
-meaning on a single line, restructure the sentence instead.
+| Instead of an em dash | Use |
+| --- | --- |
+| Soft break between two thoughts | A period and a new sentence |
+| Light pause | A comma |
+| Aside | Parentheses |
+| Label, heading, or gloss | A colon |
+
+Do not swap in an en dash (U+2013) or a spaced hyphen as a lookalike for the
+same pause.
 
 ## How to apply
 
-- When a sweep or edit touches existing copy that contains em dashes, remove
-  them as part of the change.
-- Internal writing (chat, commit messages, internal docs) is a style
-  preference, not a hard rule: avoid em dashes going forward, but don't
-  bulk-rewrite historical internal docs just to remove them.
+- Scan every draft for U+2014 before you save, commit, or send it.
+- When an edit touches a file that already contains em dashes, remove them as
+  part of the change.
+- Code identifiers and URLs are unchanged; this is a prose ban.
+- Rule trees are gated in CI by `scripts/check-no-em-dash.sh`.

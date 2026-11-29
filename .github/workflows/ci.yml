@@ -28,6 +28,7 @@ jobs:
           bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .revealui
           bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .claude
           bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .grok
+          bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .revealui/adapters/grok
 
   parse-shell:
     name: bash -n (all .sh)
@@ -169,6 +170,20 @@ jobs:
           persist-credentials: false
       - name: Fail if rule copies or generator rule bodies drift
         run: bash scripts/check-rules-lockstep.sh
+
+  # Owner lock: no em dash (U+2014) in any rule or hook template.
+  no-em-dash:
+    name: No em dash in rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Prove the gate fails closed
+        run: bash scripts/check-no-em-dash.test.sh
+      - name: Fail on an em dash in rule trees and hook templates
+        run: bash scripts/check-no-em-dash.sh
 
   validate-frontmatter:
     name: Markdown YAML frontmatter validity

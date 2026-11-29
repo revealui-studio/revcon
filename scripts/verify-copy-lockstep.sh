@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# verify-copy-lockstep.sh — shared CI/local gate for revcon copy-mode materialization
+# verify-copy-lockstep.sh: shared CI/local gate for revcon copy-mode materialization
 #
 # GAP-372 design (shared gate, not per-repo ports of revealui rules-lockstep.ts):
 #   One script, many consumers. Each fleet repo that materializes
@@ -59,6 +59,9 @@ if [[ ! -d "$TARGET" ]]; then
 fi
 
 [[ "$DOT" == ".revealui" ]] && MATERIALIZED_SUBDIRS=(content/rules content/agents content/skills content/commands)
+# Grok hook templates share hooks/ with a project's own harness generator, so
+# only manifest entries are verified there. Unlisted hook files are not strays.
+[[ "$DOT" == ".revealui/adapters/grok" ]] && MATERIALIZED_SUBDIRS=()
 TARGET="$(cd "$TARGET" && pwd)"
 MANIFEST="$TARGET/$DOT/.revcon-manifest.json"
 
@@ -103,6 +106,19 @@ if [[ "$DOT" == ".revealui" ]]; then
   fi
 fi
 
+if [[ "$DOT" == ".revealui/adapters/grok" ]]; then
+  if ! jq -e '
+    .editor == "grok-hooks" and
+    all(.files | to_entries[];
+      (.key | test("^hooks/(session-start|session-end|pre-tool|cap-tool-output|nonukes|dirty-checkout)\\.json$")) and
+      (.value.source | type == "string") and
+      (.value.sha256 | type == "string" and test("^[0-9a-f]{64}$")))
+  ' "$MANIFEST" >/dev/null 2>&1; then
+    echo "invalid Grok hook manifest" >&2
+    exit 1
+  fi
+fi
+
 hash_file() {
   sha256sum < "$1" | awk '{print $1}'
 }
@@ -129,22 +145,22 @@ while IFS=$'\t' read -r rel src want; do
   abs="$TARGET/$DOT/$rel"
   resolved="$(realpath -m -- "$abs")"
   if [[ "$resolved" != "$TARGET/$DOT/"* ]]; then
-    echo "  $file_rel — path escapes the editor directory" >&2
+    echo "  $file_rel: path escapes the editor directory" >&2
     problems=$((problems + 1))
     continue
   fi
   if [[ ! -e "$abs" ]]; then
-    echo "  $file_rel — missing on disk (manifest source: $src)" >&2
+    echo "  $file_rel: missing on disk (manifest source: $src)" >&2
     problems=$((problems + 1))
     continue
   fi
   if [[ -L "$abs" ]]; then
-    echo "  $file_rel — still a symlink; re-materialize with link.sh --mode copy" >&2
+    echo "  $file_rel: still a symlink; re-materialize with link.sh --mode copy" >&2
     problems=$((problems + 1))
     continue
   fi
   if [[ ! -f "$abs" ]]; then
-    echo "  $file_rel — not a regular file" >&2
+    echo "  $file_rel: not a regular file" >&2
     problems=$((problems + 1))
     continue
   fi
@@ -158,12 +174,12 @@ while IFS=$'\t' read -r rel src want; do
       canonical="$TARGET/.revealui/adapters/claude-code.md"
     fi
     if [[ "$DOT" != ".claude" || "$rel" != rules/*.md || "${rel#rules/}" == */* || "$src" != "$expected_source" || ! -f "$canonical" || -L "$canonical" || "$(realpath -m -- "$canonical")" != "$canonical" || "$(hash_file "$canonical")" != "$have" ]]; then
-      echo "  $file_rel — invalid harness ownership or drift from manager content" >&2
+      echo "  $file_rel: invalid harness ownership or drift from manager content" >&2
       problems=$((problems + 1))
     fi
   fi
   if [[ "$have" != "$want" ]]; then
-    echo "  $file_rel — content differs from the manifest (locally edited?)." >&2
+    echo "  $file_rel: content differs from the manifest (locally edited?)." >&2
     echo "    Edit the revcon profile ($src), then re-run link.sh --mode copy." >&2
     problems=$((problems + 1))
   fi
@@ -194,7 +210,9 @@ if [[ "$DOT" == ".agents" && -f "$TARGET/.revealui/adapters/codex-files.json" ]]
 fi
 
 # Strays: git-tracked under materialized dirs but not in the manifest
-if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [[ ${#MATERIALIZED_SUBDIRS[@]} -eq 0 ]]; then
+  :
+elif git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   pathspecs=()
   for sub in "${MATERIALIZED_SUBDIRS[@]}"; do
     pathspecs+=("$DOT/$sub")
@@ -202,13 +220,13 @@ if git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   while IFS= read -r tracked; do
     [[ -n "$tracked" ]] || continue
     if [[ -z "${manifest_paths[$tracked]+x}" ]]; then
-      echo "  $tracked — tracked but not in the manifest (hand-added?)." >&2
+      echo "  $tracked: tracked but not in the manifest (hand-added?)." >&2
       echo "    Add it to the revcon profile and re-run link.sh --mode copy, or untrack it." >&2
       problems=$((problems + 1))
     fi
   done < <(git -C "$TARGET" ls-files -- "${pathspecs[@]}" 2>/dev/null || true)
 else
-  echo "  (warn) not a git work tree — skipping stray-file check" >&2
+  echo "  (warn) not a git work tree, skipping stray-file check" >&2
 fi
 
 profiles="$(jq -r '.profiles | join(", ")' "$MANIFEST" 2>/dev/null || echo "?")"

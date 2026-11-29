@@ -25,9 +25,9 @@ Agent identity is resolved automatically by `session-start.js` using a 3-tier de
 
 ### Detection Cascade (3 tiers)
 
-1. **Explicit env var** — `CLAUDE_AGENT_ROLE` set (daemon SpawnerService, shell export). Highest priority. Legacy values (`zed-extension`, `wsl`, `forge`, etc.) are aliased to canonical names. Daemon-spawned agents get identity assigned at spawn time.
-2. **Session cache** — `/tmp/revealui-session-<ppid>.id` with timestamp. Reuses previous detection within 8h.
-3. **Auto-detect** — Zed (proc walk), Windows Terminal (`WT_SESSION`), or generic `agent-system-N`. Indexed via `nextIndexedId` against workboard active rows.
+1. **Explicit env var**: `CLAUDE_AGENT_ROLE` set (daemon SpawnerService, shell export). Highest priority. Legacy values (`zed-extension`, `wsl`, `forge`, etc.) are aliased to canonical names. Daemon-spawned agents get identity assigned at spawn time.
+2. **Session cache**: `/tmp/revealui-session-<ppid>.id` with timestamp. Reuses previous detection within 8h.
+3. **Auto-detect**: Zed (proc walk), Windows Terminal (`WT_SESSION`), or generic `agent-system-N`. Indexed via `nextIndexedId` against workboard active rows.
 
 ### Configuration
 
@@ -74,7 +74,7 @@ or `origin/test`; publication and promotion keep their owner disposition gates.
 
 ## Archive-Readiness Convention
 
-When preparing a session for archive (full handoff to a new session, not just a sub-agent handoff within the same session), the **final output to the owner** must be a copy-pasteable "next-agent prompt" they can drop straight into a new Claude Code session — no synthesis required, no jumping between docs to assemble context.
+When preparing a session for archive (full handoff to a new session, not just a sub-agent handoff within the same session), the **final output to the owner** must be a copy-pasteable "next-agent prompt" they can drop straight into a new Claude Code session, no synthesis required, no jumping between docs to assemble context.
 
 The prompt is non-negotiable. Without it, the owner has to do friction work (read handoff doc + workboard + memories + figure out the first action) every time a session hands off. That friction adds up across the fleet.
 
@@ -82,15 +82,15 @@ The prompt is non-negotiable. Without it, the owner has to do friction work (rea
 
 1. **Session id + handoff-doc path** as the first line. The next agent must read the handoff before doing anything else.
 2. **TL;DR**: 1–2 sentences capturing the lane's state and the single most important next action.
-3. **Ordered next-actions with exact commands / values / file paths**. No "investigate X" or "decide Y" — those belong in the handoff doc body. Prompt commands are mechanical and ready-to-run.
+3. **Ordered next-actions with exact commands / values / file paths**. No "investigate X" or "decide Y", those belong in the handoff doc body. Prompt commands are mechanical and ready-to-run.
 4. **Locked-posture reminder** (one line): `core.fileMode=false`, explicit pathspec on shared checkouts, `-F /tmp/cmsg-*.txt`, `--body-file`, no `--auto`, no `--no-verify`, audit-first SDLC, branch from `origin/test`, etc.
 5. **Owner-gated deferrals** (one short list): any item the next agent should NOT auto-pick up without owner sign-off.
 
 ### What the prompt must NOT include
 
-- Open-ended questions ("what do you think we should do about X?") — those belong in the handoff doc §"Open Questions" with read-before-acting framing.
-- Implementation details that change frequently — link to the handoff doc instead so a single source of truth wins.
-- Anything the owner has to fill in (paths, hashes, secrets to fetch) — pre-resolve at archive time. If the prompt needs `<paste prod URL here>`, you've failed.
+- Open-ended questions ("what do you think we should do about X?"), those belong in the handoff doc §"Open Questions" with read-before-acting framing.
+- Implementation details that change frequently, link to the handoff doc instead so a single source of truth wins.
+- Anything the owner has to fill in (paths, hashes, secrets to fetch), pre-resolve at archive time. If the prompt needs `<paste prod URL here>`, you've failed.
 
 ### Format
 
@@ -98,12 +98,12 @@ Wrap the prompt in a single fenced code block (` ``` `) the owner can triple-cli
 
 ### Convention added
 
-2026-05-11 by session 6176c881. Rationale: friction-elimination on session boundaries. Codified after the 2026-05-11 prod-deploy-gate-recovery session demonstrated that even with a thorough handoff doc + workboard Log entry + session beacon, the owner still had to construct the next-agent prompt by hand — pure overhead the convention now eliminates.
+2026-05-11 by session 6176c881. Rationale: friction-elimination on session boundaries. Codified after the 2026-05-11 prod-deploy-gate-recovery session demonstrated that even with a thorough handoff doc + workboard Log entry + session beacon, the owner still had to construct the next-agent prompt by hand, pure overhead the convention now eliminates.
 
 ## Conflict Resolution
 
 - File reservations are **advisory**, not locks. If you must edit a reserved file, record an expiring coordination note on the owning hub surface so the other instance sees it on next read.
-- For **architectural decisions** (new packages, schema changes, API contracts), record them against the owning gap/lane and wait for the other instance to acknowledge before proceeding — but only if that instance is actively working in the affected area.
+- For **architectural decisions** (new packages, schema changes, API contracts), record them against the owning gap/lane and wait for the other instance to acknowledge before proceeding, but only if that instance is actively working in the affected area.
 - **Git conflicts** are resolved by whichever instance commits second. That instance must pull and rebase or merge before pushing.
 
 ## Master Plan Protocol

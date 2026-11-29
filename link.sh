@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# link.sh — Materialize editor configs into a target project.
+# link.sh: Materialize editor configs into a target project.
 #
 # Usage:
 #   ./link.sh --target "$REVEALFLEET_ROOT/revealui" --profile revealfleet
@@ -24,6 +24,12 @@
 # is written, and no .gitignore entry is added: the target repo is expected to
 # TRACK the copies and gate drift with a lockstep check against the manifest.
 # Re-running with unchanged profiles is a no-op (idempotent apply).
+#
+# Grok hook templates (profiles/<profile>/adapters/grok/hooks/*.json) are
+# copied to <target>/.revealui/adapters/grok/hooks with their own manifest at
+# .revealui/adapters/grok/.revcon-manifest.json when --editor is revealui,
+# grok, or all (copy mode only). A hook file the manifest does not own and
+# that differs from the template is preserved and reported, never replaced.
 
 set -euo pipefail
 
@@ -381,7 +387,7 @@ link_file() {
       ((SKIPPED++)) || true
       return
     fi
-    # Different symlink target — replace
+    # Different symlink target: replace
     if $DRY_RUN; then
       echo "  [update] $dst → $src"
     else
@@ -949,8 +955,177 @@ snapshot_projection_ownership() {
   done
 }
 
+# Grok hook templates are adapter files, not native content. They land in
+# <target>/.revealui/adapters/grok/hooks, the directory RevKit rfg copies
+# from (allowlist only) into the Grok attach dir. They never project into
+# .claude or .grok. Sources: base/adapters/grok/hooks and
+# profiles/<profile>/adapters/grok/hooks (later profile wins). Copy mode only.
+GROK_HOOK_ALLOWLIST=(session-start.json session-end.json pre-tool.json cap-tool-output.json nonukes.json dirty-checkout.json)
+GROK_HOOKS_DOT=".revealui/adapters/grok"
+
+grok_hook_name_allowed() {
+  local name="$1" allowed
+  for allowed in "${GROK_HOOK_ALLOWLIST[@]}"; do
+    [[ "$name" == "$allowed" ]] && return 0
+  done
+  return 1
+}
+
+# Admit one adapters/ source tree. Anything other than regular, allowlisted
+# grok/hooks/*.json files with a hooks object fails closed.
+admit_grok_hook_tree() {
+  local root="$1" entry rel name
+  [[ -e "$root" || -L "$root" ]] || return 0
+  if [[ -L "$root" || ! -d "$root" ]]; then
+    echo "Error: adapters source must be a real directory: $root" >&2
+    exit 1
+  fi
+  while IFS= read -r -d '' entry; do
+    rel="${entry#"$root/"}"
+    if [[ -L "$entry" ]]; then
+      echo "Error: symlink in adapters source: $rel" >&2
+      exit 1
+    fi
+    if [[ -d "$entry" ]]; then
+      case "$rel" in
+        grok|grok/hooks) continue ;;
+      esac
+      echo "Error: unsupported adapters directory: $rel" >&2
+      exit 1
+    fi
+    name="$(basename "$entry")"
+    if [[ ! -f "$entry" || "$rel" != "grok/hooks/$name" ]] || ! grok_hook_name_allowed "$name"; then
+      echo "Error: unsupported adapters file: $rel (allowed: grok/hooks/{${GROK_HOOK_ALLOWLIST[*]}})" >&2
+      exit 1
+    fi
+    if ! jq -e '(.hooks | type == "object") and (.hooks | length > 0)' "$entry" >/dev/null 2>&1; then
+      echo "Error: invalid Grok hook template: $rel" >&2
+      exit 1
+    fi
+  done < <(find "$root" -mindepth 1 -print0 | sort -z)
+}
+
+collect_grok_hook_map() {
+  local -n _hooks=$1
+  local root file pdir
+  local -a roots=("$SCRIPT_DIR/base/adapters")
+  for pdir in "${PROFILE_DIRS[@]+"${PROFILE_DIRS[@]}"}"; do
+    roots+=("$pdir/adapters")
+  done
+  for root in "${roots[@]}"; do
+    admit_grok_hook_tree "$root"
+    [[ -d "$root/grok/hooks" ]] || continue
+    while IFS= read -r -d '' file; do
+      _hooks["hooks/$(basename "$file")"]="$file"
+    done < <(find "$root/grok/hooks" -mindepth 1 -maxdepth 1 -type f -name '*.json' -print0 | sort -z)
+  done
+}
+
+distribute_grok_hooks() {
+  local -A hook_map=()
+  collect_grok_hook_map hook_map
+  [[ ${#hook_map[@]} -gt 0 ]] || return 0
+  if should_skip_editor grok; then
+    echo "[grok-hooks] skipped (REVCON_SKIP_EDITORS / --skip)"
+    return 0
+  fi
+  if [[ "$MODE" != "copy" ]]; then
+    echo "[grok-hooks] skipped: hook templates are copy mode only"
+    return 0
+  fi
+
+  local target_dir="$TARGET/$GROK_HOOKS_DOT"
+  local manifest="$target_dir/.revcon-manifest.json"
+  local existing_json='{}' rel src dst want have owned_hash files_json='{}' profiles_json
+  echo "[grok-hooks] -> $target_dir/hooks"
+
+  if [[ "$(realpath -m -- "$target_dir/hooks")" != "$target_dir/hooks" ]]; then
+    echo "Error: Grok hook directory must not traverse a symlink: $GROK_HOOKS_DOT/hooks" >&2
+    exit 1
+  fi
+  if [[ -L "$manifest" || ( -e "$manifest" && ! -f "$manifest" ) ]]; then
+    echo "Error: Grok hook manifest must be a regular file" >&2
+    exit 1
+  fi
+  if [[ -f "$manifest" ]]; then
+    if ! jq -e '.mode == "copy" and .editor == "grok-hooks" and (.files | type == "object") and all(.files | to_entries[]; (.key | test("^hooks/[a-z-]+\\.json$")) and (.value.source | type == "string") and (.value.sha256 | type == "string" and test("^[0-9a-f]{64}$")))' "$manifest" >/dev/null 2>&1; then
+      echo "Error: invalid Grok hook manifest: $GROK_HOOKS_DOT/.revcon-manifest.json" >&2
+      exit 1
+    fi
+    existing_json="$(jq -c '.files' "$manifest")"
+  fi
+
+  if ! $DRY_RUN; then
+    mkdir -p "$target_dir/hooks"
+  fi
+
+  while IFS= read -r rel; do
+    [[ -n "$rel" ]] || continue
+    src="${hook_map[$rel]}"
+    dst="$target_dir/$rel"
+    want="$(sha256sum < "$src" | cut -d' ' -f1)"
+    if [[ -L "$dst" || ( -e "$dst" && ! -f "$dst" ) ]]; then
+      echo "Error: Grok hook target is not a regular file: $GROK_HOOKS_DOT/$rel" >&2
+      exit 1
+    fi
+    if [[ -f "$dst" ]]; then
+      have="$(sha256sum < "$dst" | cut -d' ' -f1)"
+      owned_hash="$(jq -r --arg rel "$rel" '.[$rel].sha256 // empty' <<<"$existing_json")"
+      if [[ "$have" != "$want" && "$have" != "$owned_hash" ]]; then
+        # Not ours (another generator) or a hand edit. Preserve and report.
+        # A previously owned entry stays in the manifest so the lockstep
+        # gate keeps failing until the edit is reverted.
+        warn_real_file_skip "$dst"
+        if [[ -n "$owned_hash" ]]; then
+          files_json="$(jq -nc --argjson files "$files_json" --arg rel "$rel" \
+            --argjson entry "$(jq -c --arg rel "$rel" '.[$rel]' <<<"$existing_json")" \
+            '$files + {($rel): $entry}')"
+        fi
+        continue
+      fi
+    fi
+    if $DRY_RUN; then
+      echo "  [hook] $GROK_HOOKS_DOT/$rel <- $(manifest_source "$src")"
+    else
+      copy_file "$src" "$dst"
+    fi
+    files_json="$(jq -nc --argjson files "$files_json" --arg rel "$rel" \
+      --arg source "$(manifest_source "$src")" --arg hash "$want" \
+      '$files + {($rel): {source: $source, sha256: $hash}}')"
+  done < <(printf '%s\n' "${!hook_map[@]}" | LC_ALL=C sort)
+
+  # Keep earlier owned entries that are still present and unmodified.
+  while IFS= read -r rel; do
+    [[ -n "$rel" ]] || continue
+    [[ -n "${hook_map[$rel]+x}" ]] && continue
+    dst="$target_dir/$rel"
+    [[ -f "$dst" && ! -L "$dst" ]] || continue
+    owned_hash="$(jq -r --arg rel "$rel" '.[$rel].sha256' <<<"$existing_json")"
+    [[ "$(sha256sum < "$dst" | cut -d' ' -f1)" == "$owned_hash" ]] || continue
+    files_json="$(jq -nc --argjson files "$files_json" --arg rel "$rel" --argjson entry "$(jq -c --arg rel "$rel" '.[$rel]' <<<"$existing_json")" \
+      '$files + {($rel): $entry}')"
+  done < <(jq -r 'keys[]' <<<"$existing_json")
+
+  $DRY_RUN && return 0
+  if [[ ${#PROFILES[@]} -eq 0 ]]; then
+    profiles_json='[]'
+  else
+    profiles_json="$(jq -cn --args '$ARGS.positional' "${PROFILES[@]}")"
+  fi
+  jq -Sn --argjson profiles "$profiles_json" --argjson files "$files_json" \
+    '{mode: "copy", editor: "grok-hooks", profiles: $profiles, files: $files}' > "$manifest"
+  echo "  [manifest] $GROK_HOOKS_DOT/.revcon-manifest.json"
+}
+
 distribute_editors() {
   validate_harness_rules
+  case "$EDITOR" in
+    revealui|grok|all)
+      # Admit hook sources before any target write.
+      local -A _admitted_hooks=()
+      collect_grok_hook_map _admitted_hooks
+      ;;
+  esac
   snapshot_projection_ownership
   case "$EDITOR" in
     revealui|claude|grok)
@@ -986,6 +1161,9 @@ distribute_editors() {
   if native_policy_available; then
     project_native_vendors
   fi
+  case "$EDITOR" in
+    revealui|grok|all) distribute_grok_hooks ;;
+  esac
 }
 
 # Run

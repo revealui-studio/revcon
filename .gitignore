@@ -20,6 +20,8 @@ Thumbs.db
 .revealui/*
 !.revealui/content/
 !.revealui/.revcon-manifest.json
+# Grok hook templates RevKit rfg copies into the Grok attach dir.
+!.revealui/adapters/
 
 .grok/*
 !.grok/rules/

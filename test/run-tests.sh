@@ -1027,34 +1027,65 @@ test_grok_hooks_admission() {
 }
 
 test_grok_hooks_real_profile() {
-  local name="canonical fleet hook templates are public-safe and fail closed when the guard is missing"
+  local name="canonical guard hooks are public-safe, need root-owned helpers and node, and fail closed on crash or timeout"
   setup_fixture_repo
   mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui" "$FIXTURE_REVCON/profiles/revealfleet/adapters"
   cp -R "$REPO_ROOT/profiles/revealfleet/revealui/rules" "$FIXTURE_REVCON/profiles/revealfleet/revealui/"
   cp -R "$REPO_ROOT/profiles/revealfleet/adapters/grok" "$FIXTURE_REVCON/profiles/revealfleet/adapters/"
-  local target="$TMP_ROOT/grok-hooks-real" ok=true f cmd rc fake_home
+  local target="$TMP_ROOT/grok-hooks-real" ok=true f cmd rc err helper root real_node uid
   mkdir -p "$target"
   run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1 || ok=false
   jq -e '(.files | keys) == ["hooks/cap-tool-output.json","hooks/dirty-checkout.json","hooks/nonukes.json"]' "$target/.revealui/adapters/grok/.revcon-manifest.json" >/dev/null || ok=false
   for f in "$target/.revealui/adapters/grok/hooks/"*.json; do
     if grep -qE '\.jv|HOME/revealfleet|REVEALFLEET_ROOT|\|\| true' "$f"; then ok=false; echo "  private path or swallowed exit in $(basename "$f")"; fi
   done
-  fake_home="$(mktemp -d "$TMP_ROOT/hookhome.XXXXXX")"
+  real_node="$(command -v node || true)"
+  uid="$(id -u)"
   for f in nonukes dirty-checkout; do
-    cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$target/.revealui/adapters/grok/hooks/$f.json")"
-    rc=0
-    local err helper
     helper="nonukes.js"; [[ "$f" == dirty-checkout ]] && helper="dirty-checkout-guard.js"
-    err="$(HOME="$fake_home" bash -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
-    [[ "$rc" == 2 ]] || { ok=false; echo "  $f did not fail closed (rc=$rc)"; }
-    [[ "$err" == "BLOCKED by the $f guard: required helper $helper is missing"* ]] || { ok=false; echo "  $f message unclear: $err"; }
-    mkdir -p "$fake_home/.local/share/revealui/hooks"
-    : > "$fake_home/.local/share/revealui/hooks/$helper"
-    rc=0
-    err="$(HOME="$fake_home" PATH=/nonexistent /bin/bash -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
-    [[ "$rc" == 2 && "$err" == "BLOCKED by the $f guard: node is not on PATH"* ]] || { ok=false; echo "  $f no-node case rc=$rc: $err"; }
-    rm -f "$fake_home/.local/share/revealui/hooks/$helper"
-
+    cmd="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$target/.revealui/adapters/grok/hooks/$f.json")"
+    if grep -q 'HOME' <<< "$cmd"; then ok=false; echo "  $f still reads HOME"; fi
+    # As shipped: no root install on a test machine means a clear block.
+    if [[ ! -e "/usr/local/lib/revkit/hooks/$helper" ]]; then
+      rc=0; err="$(bash -c "$cmd" </dev/null 2>&1 >/dev/null)" || rc=$?
+      [[ "$rc" == 2 && "$err" == "BLOCKED by the $f guard: "* ]] || { ok=false; echo "  $f shipped form rc=$rc: $err"; }
+    fi
+    # Behavior: same command against a scratch root owned by this uid.
+    root="$(mktemp -d "$TMP_ROOT/revkit.XXXXXX")"
+    local c="${cmd//\/usr\/local\/lib\/revkit/$root}"
+    c="${c//-user 0/-user $uid}"
+    c="${c//-k 1 8/-k 1 5}"
+    guard() { local r=0; err="$(bash -c "$c" <<< '{"tool":"Bash"}' 2>&1 >/dev/null)" || r=$?; echo "$r"; }
+    rc="$(guard)"; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: missing dirs rc=$rc"; }
+    mkdir -p "$root/hooks" "$root/bin"; chmod 0755 "$root" "$root/hooks" "$root/bin"
+    : > "$root/hooks/$helper"; chmod 0644 "$root/hooks/$helper"
+    if [[ -z "$real_node" ]]; then echo "  (node not found, behavior cases skipped)"; continue; fi
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_node" > "$root/bin/node"; chmod 0755 "$root/bin/node"
+    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
+    [[ "$rc" == 2 && "$err" == *"required helper $helper"*"missing, empty"* ]] || { ok=false; echo "  $f: empty helper rc=$rc: $err"; }
+    echo 'process.exit(0)' > "$root/hooks/$helper"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: allow rc=$rc"; }
+    echo 'process.exit(2)' > "$root/hooks/$helper"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: deny rc=$rc"; }
+    echo 'throw new Error("boom")' > "$root/hooks/$helper"
+    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
+    [[ "$rc" == 2 && "$err" == *"$helper crashed or timed out"* ]] || { ok=false; echo "  $f: crash rc=$rc: $err"; }
+    echo 'setTimeout(() => {}, 20000)' > "$root/hooks/$helper"
+    err="$(bash -c "$c" </dev/null 2>&1 >/dev/null)" && rc=0 || rc=$?
+    [[ "$rc" == 2 && "$err" == *"crashed or timed out"* ]] || { ok=false; echo "  $f: timeout rc=$rc: $err"; }
+    echo 'process.exit(0)' > "$root/hooks/$helper"
+    chmod g+w "$root/hooks/$helper"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: group-writable helper rc=$rc"; }
+    chmod 0644 "$root/hooks/$helper"
+    mv "$root/hooks/$helper" "$root/real.js"; ln -s "$root/real.js" "$root/hooks/$helper"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: symlinked helper rc=$rc"; }
+    rm "$root/hooks/$helper"; mv "$root/real.js" "$root/hooks/$helper"
+    chmod o+w "$root/bin/node"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: other-writable node rc=$rc"; }
+    chmod 0755 "$root/bin/node"; chmod g+w "$root/hooks"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 2 ]] || { ok=false; echo "  $f: group-writable dir rc=$rc"; }
+    chmod 0755 "$root/hooks"
+    rc=0; bash -c "$c" </dev/null >/dev/null 2>&1 || rc=$?; [[ "$rc" == 0 ]] || { ok=false; echo "  $f: restored allow rc=$rc"; }
   done
   $ok && pass "$name" || fail "$name"
 }
@@ -1111,6 +1142,27 @@ test_grok_hooks_status_unlink() {
   $ok && pass "$name" || fail "$name"
 }
 
+test_grok_hooks_manifest_key_and_atomic() {
+  local name="link and unlink share the Grok hook key pattern; manifests are written atomically"
+  local ok=true lre ure
+  lre="$(grep -E "^GROK_HOOK_KEY_RE=" "$REPO_ROOT/link.sh")"
+  ure="$(grep -E "^GROK_HOOK_KEY_RE=" "$REPO_ROOT/unlink.sh")"
+  [[ -n "$lre" && "$lre" == "$ure" ]] || { ok=false; echo "  key pattern differs: [$lre] vs [$ure]"; }
+  if grep -nE "> \"\\\$manifest\"" "$REPO_ROOT/link.sh" >/dev/null; then ok=false; echo "  non-atomic manifest write in link.sh"; fi
+  setup_hook_fixture
+  local target="$TMP_ROOT/grok-hooks-atomic"
+  mkdir -p "$target"
+  run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1 || ok=false
+  [[ -z "$(find "$target" -name '.revcon-tmp.*' -print -quit)" ]] || { ok=false; echo "  temp file left behind"; }
+  [[ "$(stat -c %a "$target/.revealui/adapters/grok/.revcon-manifest.json")" == 644 ]] || { ok=false; echo "  manifest mode not 644"; }
+  # A key that only the old link pattern allowed is now refused by both.
+  local m="$target/.revealui/adapters/grok/.revcon-manifest.json"
+  jq '.files["hooks/-x.json"] = .files["hooks/nonukes.json"]' "$m" > "$m.t" && mv "$m.t" "$m"
+  if run_script link.sh --target "$target" --profile revealfleet --editor grok --mode copy >/dev/null 2>&1; then ok=false; echo "  link accepted hooks/-x.json"; fi
+  if run_script unlink.sh --target "$target" --editor grok-hooks >/dev/null 2>&1; then ok=false; echo "  unlink accepted hooks/-x.json"; fi
+  $ok && pass "$name" || fail "$name"
+}
+
 # Run all scenarios
 # ---------------------------------------------------------------------------
 test_native_policy_requires_content
@@ -1122,6 +1174,7 @@ test_grok_hooks_admission
 test_grok_hooks_real_profile
 test_grok_hooks_only_editor
 test_grok_hooks_status_unlink
+test_grok_hooks_manifest_key_and_atomic
 test_native_unlink_rejects_manifest_escape
 test_vendor_unlink_rejects_parent_escape
 test_vendor_unlink_rejects_symlink_escape

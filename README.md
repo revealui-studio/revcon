@@ -344,8 +344,15 @@ Hook templates never project into `.claude` or `.grok`.
   are admitted. Anything else fails before the target is touched.
 - A hook file the manifest does not own (for example one written by a
   project's own harness generator) is preserved and reported, never replaced.
-- Guard hooks fail closed (exit 2) when their launcher-installed script or
-  `node` is missing, so a broken install is visible instead of silent.
+- Guard hooks (`nonukes`, `dirty-checkout`) run root-owned helpers from
+  `/usr/local/lib/revkit/hooks/` with the root-owned node at
+  `/usr/local/lib/revkit/bin/node`, both installed by the RevKit root
+  installer. They fail closed (exit 2, with a BLOCKED reason) when a helper or
+  node is missing, empty, not root-owned, or writable by group or other, and
+  when the helper crashes or runs past its 8 second limit. Nothing in the
+  agent account's home can satisfy or weaken them. Linux only.
+- `cap-tool-output` is an output cap, not a guard, and still runs from the
+  per-user helper directory.
 - `--editor grok-hooks` writes only the hook templates. Use it for a target
   whose rules come from another owner, such as a project harness generator.
 - Verify a target with

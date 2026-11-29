@@ -86,6 +86,9 @@ declare -A EDITOR_DIRS=(
   [agents]=".agents"
 )
 
+# Shared with link.sh: a Grok hook manifest key is hooks/<lowercase-name>.json.
+GROK_HOOK_KEY_RE='^hooks/[a-z][a-z0-9-]*[.]json$'
+
 REMOVED=0
 
 unlink_editor() {
@@ -129,9 +132,9 @@ unlink_editor() {
   elif [[ -L "$manifest" ]]; then
     echo "Error: unsafe copy manifest; preserving files" >&2
     exit 1
-  elif [[ "$editor" == "grok-hooks" && -f "$manifest" ]] && { ! command -v jq >/dev/null 2>&1 || ! jq -se '
+  elif [[ "$editor" == "grok-hooks" && -f "$manifest" ]] && { ! command -v jq >/dev/null 2>&1 || ! jq -se --arg re "$GROK_HOOK_KEY_RE" '
       length == 1 and .[0].editor == "grok-hooks" and (.[0].files | type == "object") and
-      all(.[0].files | keys[]; test("^hooks/[a-z][a-z0-9-]*[.]json$"))
+      all(.[0].files | keys[]; test($re))
     ' "$manifest" >/dev/null 2>&1; }; then
     # Grok hook manifests only ever own hooks/<name>.json; anything else is tampering.
     echo "Error: invalid Grok hook manifest; preserving files" >&2

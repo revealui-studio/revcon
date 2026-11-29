@@ -46,6 +46,20 @@ PRIVATE_PROFILES_DIR="${REVCON_PRIVATE_PROFILES_DIR:-}"
 
 # Naming admission precedes both public and private profile resolution. A
 # directory with a retired identity must not restore an accepted alias.
+# Write a command's stdout to DEST atomically: temp file in the same directory,
+# then rename over DEST. A failed command leaves DEST untouched.
+atomic_write() {
+  local dest="$1" tmp
+  shift
+  tmp="$(mktemp "$(dirname -- "$dest")/.revcon-tmp.XXXXXX")" || return 1
+  if ! "$@" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  chmod 0644 -- "$tmp"
+  mv -f -- "$tmp" "$dest"
+}
+
 is_shortened_fleet_identity() {
   # Reject retired spellings as a whole path segment. The canonical identity
   # is longer (revealfleet / RevealFleet / REVEALFLEET) and does not match.
@@ -374,9 +388,9 @@ write_manifest() {
       --arg source "$(manifest_source "$src")" --arg hash "$hash" \
       '$files + {($rel): {source: $source, sha256: $hash}}')"
   done < <(printf '%s\0' "${!fmap[@]}" | sort -z)
-  jq -Sn --arg editor "$editor" --argjson profiles "$profiles_json" \
+  atomic_write "$manifest" jq -Sn --arg editor "$editor" --argjson profiles "$profiles_json" \
     --argjson files "$files_json" \
-    '{mode: "copy", editor: $editor, profiles: $profiles, files: $files}' > "$manifest"
+    '{mode: "copy", editor: $editor, profiles: $profiles, files: $files}'
   echo "  [manifest] ${manifest#"$TARGET/"}"
 }
 
@@ -862,8 +876,8 @@ write_projection_manifest() {
   else
     profiles_json="$(jq -cn --args '$ARGS.positional' "${PROFILES[@]}")"
   fi
-  jq -Sn --arg editor "$editor" --argjson profiles "$profiles_json" --argjson files "$files_json" \
-    '{mode: "copy", editor: $editor, generatedFrom: ".revealui", profiles: $profiles, files: $files}' > "$manifest"
+  atomic_write "$manifest" jq -Sn --arg editor "$editor" --argjson profiles "$profiles_json" --argjson files "$files_json" \
+    '{mode: "copy", editor: $editor, generatedFrom: ".revealui", profiles: $profiles, files: $files}'
   echo "  [manifest] ${manifest#"$TARGET/"}"
 }
 
@@ -964,6 +978,9 @@ snapshot_projection_ownership() {
 # from (allowlist only) into the Grok attach dir. They never project into
 # .claude or .grok. Sources: base/adapters/grok/hooks and
 # profiles/<profile>/adapters/grok/hooks (later profile wins). Copy mode only.
+# Shared with unlink.sh: a Grok hook manifest key is hooks/<lowercase-name>.json.
+GROK_HOOK_KEY_RE='^hooks/[a-z][a-z0-9-]*[.]json$'
+
 GROK_HOOK_ALLOWLIST=(session-start.json session-end.json pre-tool.json cap-tool-output.json nonukes.json dirty-checkout.json)
 GROK_HOOKS_DOT=".revealui/adapters/grok"
 
@@ -1052,7 +1069,7 @@ distribute_grok_hooks() {
     exit 1
   fi
   if [[ -f "$manifest" ]]; then
-    if ! jq -e '.mode == "copy" and .editor == "grok-hooks" and (.files | type == "object") and all(.files | to_entries[]; (.key | test("^hooks/[a-z-]+\\.json$")) and (.value.source | type == "string") and (.value.sha256 | type == "string" and test("^[0-9a-f]{64}$")))' "$manifest" >/dev/null 2>&1; then
+    if ! jq -e --arg re "$GROK_HOOK_KEY_RE" '.mode == "copy" and .editor == "grok-hooks" and (.files | type == "object") and all(.files | to_entries[]; (.key | test($re)) and (.value.source | type == "string") and (.value.sha256 | type == "string" and test("^[0-9a-f]{64}$")))' "$manifest" >/dev/null 2>&1; then
       echo "Error: invalid Grok hook manifest: $GROK_HOOKS_DOT/.revcon-manifest.json" >&2
       exit 1
     fi
@@ -1116,8 +1133,8 @@ distribute_grok_hooks() {
   else
     profiles_json="$(jq -cn --args '$ARGS.positional' "${PROFILES[@]}")"
   fi
-  jq -Sn --argjson profiles "$profiles_json" --argjson files "$files_json" \
-    '{mode: "copy", editor: "grok-hooks", profiles: $profiles, files: $files}' > "$manifest"
+  atomic_write "$manifest" jq -Sn --argjson profiles "$profiles_json" --argjson files "$files_json" \
+    '{mode: "copy", editor: "grok-hooks", profiles: $profiles, files: $files}'
   echo "  [manifest] $GROK_HOOKS_DOT/.revcon-manifest.json"
 }
 

@@ -1,0 +1,109 @@
+# RevealFleet machine-wide Grok Build policy.
+# managed-by: revcon policy/grok/requirements.toml
+#
+# Installed root-owned 0644 at /etc/grok/requirements.toml by
+# revkit scripts/install-grok-policy.sh (owner runs it with sudo).
+# Do not edit the installed copy. Change this file by PR into test.
+#
+# Format source: Grok Build 1.0.92 user guide, 26-config-reference.md
+# ("requirements.toml" section; permission.deny row, Requirements = yes) and
+# 22-permissions-and-safety.md ("Configuring Permissions", "Bash Rules").
+# Deny rules from every layer merge as deny > ask > allow, so a project or
+# user allow can never re-open anything listed here. Always-approve does not
+# skip deny rules.
+#
+# This file only tightens. It sets no allow or ask rules and pins no other
+# keys. A file that cannot be parsed stops Grok Build from starting, so the
+# installer validates it before writing.
+#
+# Matching notes (22-permissions-and-safety.md, "Bash Rules"):
+# - A rule matches as a prefix (no word boundary) or as a whole-command glob.
+#   "*" matches any characters, spaces and slashes included.
+# - Deny rules are checked against every chained segment and the whole
+#   string, and inside literal "bash -c" scripts.
+# - Leading VAR=value assignments and the wrappers timeout, nice, ionice,
+#   chrt, stdbuf and env are peeled for segment matching; the raw string is
+#   still checked, so HUSKY=0 rules use a glob over the raw text.
+# - sudo, xargs and nohup are not peeled, so sudo gets its own rules.
+
+[permission]
+deny = [
+  # Package manager: pnpm only. No npm or npx in any form.
+  "Bash(npm)",
+  "Bash(npx)",
+  "Bash(*bin/npm*)",
+  "Bash(*bin/npx*)",
+  "Bash(pnpm exec npm*)",
+  "Bash(pnpm exec npx*)",
+  "Bash(pnpm dlx npm*)",
+  "Bash(pnpm dlx npx*)",
+  "Bash(corepack npm*)",
+  "Bash(corepack npx*)",
+
+  # Hook skips: --no-verify, HUSKY=0, git commit -n, and hooksPath overrides.
+  "Bash(*--no-verify*)",
+  "Bash(*HUSKY=0*)",
+  "Bash(git commit -n*)",
+  "Bash(git commit * -n*)",
+  "Bash(git commit -[a-zA-Z]n*)",
+  "Bash(git commit * -[a-zA-Z]n*)",
+  "Bash(git * commit -n*)",
+  "Bash(git * commit * -n*)",
+  "Bash(git -c core.hooksPath*)",
+  "Bash(git config *core.hooksPath *)",
+  "Bash(git config *--unset*core.hooksPath*)",
+
+  # Force-push in every spelling, --force-with-lease and --force-if-includes
+  # included, plus +refspec and --mirror.
+  "Bash(git *push *--force*)",
+  "Bash(git push -f*)",
+  "Bash(git push * -f*)",
+  "Bash(git push -[a-zA-Z]f*)",
+  "Bash(git push * -[a-zA-Z]f*)",
+  "Bash(git * push -f*)",
+  "Bash(git * push * -f*)",
+  "Bash(git push * +*)",
+  "Bash(git * push * +*)",
+  "Bash(git *push *--mirror*)",
+
+  # Rebase. Grok cannot tell whether a branch was pushed, so every rebase
+  # form is denied, git pull --rebase and -r included.
+  "Bash(git *rebase*)",
+  "Bash(git pull -r*)",
+  "Bash(git pull * -r*)",
+
+  # Merges happen in the web UI only. No agent merge through gh.
+  "Bash(gh pr merge*)",
+  "Bash(gh * pr merge*)",
+  "Bash(gh api *pulls/*/merge*)",
+  "Bash(gh api *merges*)",
+  "Bash(gh api graphql*mergePullRequest*)",
+  "Bash(gh api graphql*AutoMerge*)",
+
+  # Hosting: no env changes and no deploys from an agent.
+  "Bash(vercel env*)",
+  "Bash(vercel * env*)",
+  "Bash(vercel deploy*)",
+  "Bash(vercel * deploy*)",
+  "Bash(vercel redeploy*)",
+  "Bash(vercel promote*)",
+  "Bash(vercel rollback*)",
+  "Bash(vercel --prod*)",
+  "Bash(vercel * --prod*)",
+  "Bash(vc env*)",
+  "Bash(vc deploy*)",
+  "Bash(vc --prod*)",
+  "Bash(pnpm *vercel env*)",
+  "Bash(pnpm *vercel deploy*)",
+  "Bash(pnpm *vercel --prod*)",
+  "Bash(*bin/vercel env*)",
+  "Bash(*bin/vercel deploy*)",
+
+  # Secrets come in through the launcher only. No agent secret reads.
+  "Bash(*revvault get*)",
+
+  # No privilege escalation.
+  "Bash(sudo*)",
+  "Bash(* sudo *)",
+  "Bash(*/sudo *)",
+]

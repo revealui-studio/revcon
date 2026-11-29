@@ -1,0 +1,26 @@
+name: grok-policy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grok-policy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  grok-policy:
+    name: Grok machine policy (structure + coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Validate policy/grok/requirements.toml
+        run: python3 test/grok-policy.test.py

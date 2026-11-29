@@ -16,7 +16,11 @@ does not skip deny rules. It blocks, for agent shell commands:
 - force-push, including `--force-with-lease`, `+refspec` and `--mirror`
 - every rebase form, including `git pull --rebase`
 - agent merges through `gh pr merge` or the merge API
-- hosting env changes and deploys
+- hosting env changes and deploys, including a bare `vercel` (exact match,
+  so read-only subcommands still run)
+- every Fly CLI command (`fly`, `flyctl`)
+- Neon CLI deletes (branches, projects, databases, roles)
+- `git reset --hard`
 - `revvault get` (secrets reach a session through the launcher only)
 - `sudo`
 
@@ -43,8 +47,14 @@ it root-owned 0644. It is idempotent and has a check mode that needs no root.
 - Rules match the commands Grok runs through its shell tool. A script that
   calls npm internally is not seen.
 - Grok cannot tell whether a branch was pushed, so all rebases are denied.
-- A bare `vercel` with no subcommand also deploys. A prefix rule for it would
-  block every `vercel` command, so it is not listed here.
+- There is no exact-match rule syntax. Bare `vercel`, `vc` and `fly` use a
+  leading glob class (`[v]ercel`): it never matches as a prefix and as a glob
+  matches only the whole command. This follows the documented matcher and
+  must be confirmed in a live session after install. If it does not hold,
+  move bare `vercel` to a PreToolUse hook.
+- Rules cover the shell tool only. MCP tools (for example a GitHub MCP merge
+  tool) are not covered by shell deny rules and need `MCPTool(...)` rules or
+  a hook as a separate fix.
 - With Bash deny rules present, a command Grok cannot split into simple
   segments (for example `$(...)` or a subshell) asks for approval, and a
   headless run refuses it.

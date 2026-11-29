@@ -25,6 +25,11 @@
 #   chrt, stdbuf and env are peeled for segment matching; the raw string is
 #   still checked, so HUSKY=0 rules use a glob over the raw text.
 # - sudo, xargs and nohup are not peeled, so sudo gets its own rules.
+# - There is no exact-match syntax. A rule whose first character is a glob
+#   class, such as "[v]ercel", never matches as a prefix (the literal text
+#   "[v]ercel" starts no command) and as a glob matches only the whole
+#   command "vercel". That gives an exact match for bare commands without
+#   blocking their read-only subcommands. Confirm live after install.
 
 [permission]
 deny = [
@@ -81,6 +86,14 @@ deny = [
   "Bash(gh api graphql*AutoMerge*)",
 
   # Hosting: no env changes and no deploys from an agent.
+  # A bare "vercel" (no subcommand) or "vercel <path>" deploys. Exact-match
+  # rules below; read-only subcommands such as "vercel ls" still run.
+  "Bash([v]ercel)",
+  "Bash([v]ercel .)",
+  "Bash([v]ercel ./*)",
+  "Bash([v]c)",
+  "Bash(vercel --yes*)",
+  "Bash(vercel -y*)",
   "Bash(vercel env*)",
   "Bash(vercel * env*)",
   "Bash(vercel deploy*)",
@@ -98,6 +111,26 @@ deny = [
   "Bash(pnpm *vercel --prod*)",
   "Bash(*bin/vercel env*)",
   "Bash(*bin/vercel deploy*)",
+
+  # Fly: no agent access at all (deploys, restarts, scaling, secrets).
+  "Bash([f]ly)",
+  "Bash(fly *)",
+  "Bash(flyctl*)",
+  "Bash(*bin/[f]ly)",
+  "Bash(*bin/fly *)",
+  "Bash(*bin/flyctl*)",
+  "Bash(pnpm *flyctl*)",
+
+  # Database: no destructive Neon CLI calls (branches, projects, databases,
+  # roles delete). neon is the CLI's short name.
+  "Bash(neonctl *delete*)",
+  "Bash(neon *delete*)",
+  "Bash(*bin/neonctl *delete*)",
+  "Bash(*bin/neon *delete*)",
+  "Bash(pnpm *neonctl *delete*)",
+
+  # History rewrite of the working tree.
+  "Bash(git *reset *--hard*)",
 
   # Secrets come in through the launcher only. No agent secret reads.
   "Bash(*revvault get*)",

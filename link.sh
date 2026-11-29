@@ -44,8 +44,6 @@ DRY_RUN=false
 SKIP_EDITORS="${REVCON_SKIP_EDITORS:-}"
 PRIVATE_PROFILES_DIR="${REVCON_PRIVATE_PROFILES_DIR:-}"
 
-# Naming admission precedes both public and private profile resolution. A
-# directory with a retired identity must not restore an accepted alias.
 # Write a command's stdout to DEST atomically: temp file in the same directory,
 # then rename over DEST. A failed command leaves DEST untouched.
 atomic_write() {
@@ -60,6 +58,8 @@ atomic_write() {
   mv -f -- "$tmp" "$dest"
 }
 
+# Naming admission precedes both public and private profile resolution. A
+# directory with a retired identity must not restore an accepted alias.
 is_shortened_fleet_identity() {
   # Reject retired spellings as a whole path segment. The canonical identity
   # is longer (revealfleet / RevealFleet / REVEALFLEET) and does not match.

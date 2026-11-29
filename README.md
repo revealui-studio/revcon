@@ -345,12 +345,23 @@ Hook templates never project into `.claude` or `.grok`.
 - A hook file the manifest does not own (for example one written by a
   project's own harness generator) is preserved and reported, never replaced.
 - Guard hooks (`nonukes`, `dirty-checkout`) run root-owned helpers from
-  `/usr/local/lib/revkit/hooks/` with the root-owned node at
+  `/usr/local/lib/revkit/hooks/` with a real root-owned copy of node at
   `/usr/local/lib/revkit/bin/node`, both installed by the RevKit root
   installer. They fail closed (exit 2, with a BLOCKED reason) when a helper or
-  node is missing, empty, not root-owned, or writable by group or other, and
-  when the helper crashes or runs past its 8 second limit. Nothing in the
-  agent account's home can satisfy or weaken them. Linux only.
+  node is missing, empty, a symlink, not root-owned, or writable by group or
+  other; when `/`, `/usr`, `/usr/local`, `/usr/local/lib` or a RevKit
+  directory is not a root-owned directory that group and other cannot write;
+  and when the helper crashes or runs past its 8 second limit. The checks and
+  the helper run under `env -i` with only `PATH=/usr/bin:/bin` and
+  `LANG=C.UTF-8`, so variables such as `NODE_OPTIONS` cannot change them (the
+  hook input arrives on stdin). Environment overrides the helpers read, such
+  as `ALLOW_DIRTY_CHECKOUT`, therefore do not reach them. Linux only.
+- Limit: the agent account's home cannot weaken the helpers, but it can
+  disable the hook definitions themselves. Hooks outside `/etc/grok` can be
+  turned off from the agent's home (the Space toggle in `/hooks` or an entry in
+  `~/.grok/disabled-hooks`). Enforcement comes from managed hooks in the
+  root-owned `/etc/grok/requirements.toml` (the Grok managed policy), not from
+  these templates.
 - `cap-tool-output` is an output cap, not a guard, and still runs from the
   per-user helper directory.
 - `--editor grok-hooks` writes only the hook templates. Use it for a target

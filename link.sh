@@ -28,8 +28,9 @@
 # Grok hook templates (profiles/<profile>/adapters/grok/hooks/*.json) are
 # copied to <target>/.revealui/adapters/grok/hooks with their own manifest at
 # .revealui/adapters/grok/.revcon-manifest.json when --editor is revealui,
-# grok, or all (copy mode only). A hook file the manifest does not own and
-# that differs from the template is preserved and reported, never replaced.
+# grok, or all (copy mode only). --editor grok-hooks writes only those
+# templates. A hook file the manifest does not own and that differs from the
+# template is preserved and reported, never replaced.
 
 set -euo pipefail
 
@@ -64,6 +65,9 @@ Options:
   --profile NAME   Profile overlay (repeatable; later wins on collision)
                    Examples: revealfleet, revealui, revforge
   --editor NAME    Editor to link: revealui, cursor, zed, vscode, claude, grok, agents, all (default: revealui)
+                   grok-hooks writes only the Grok hook templates under
+                   .revealui/adapters/grok (copy mode), for targets whose
+                   rules come from another owner.
                    revealui is always written first when native sources exist.
                    .claude and .grok are projections of that native tree.
   --mode NAME      Distribution mode: copy (default) or legacy symlink. Copy mode
@@ -1118,6 +1122,18 @@ distribute_grok_hooks() {
 }
 
 distribute_editors() {
+  if [[ "$EDITOR" == "grok-hooks" ]]; then
+    # Hook templates only, for targets whose rules have another owner (for
+    # example a project harness generator). Native content is not touched.
+    local -A _admitted_hooks=()
+    collect_grok_hook_map _admitted_hooks
+    if [[ ${#_admitted_hooks[@]} -eq 0 ]]; then
+      echo "Error: no Grok hook templates for selected profiles" >&2
+      exit 1
+    fi
+    distribute_grok_hooks
+    return 0
+  fi
   validate_harness_rules
   case "$EDITOR" in
     revealui|grok|all)
@@ -1174,7 +1190,7 @@ fi
 $DRY_RUN && echo "(dry run)"
 echo ""
 
-if [[ "$EDITOR" != "all" && -z "${EDITOR_DIRS[$EDITOR]+x}" ]]; then
+if [[ "$EDITOR" != "all" && "$EDITOR" != "grok-hooks" && -z "${EDITOR_DIRS[$EDITOR]+x}" ]]; then
   echo "Error: unknown editor: $EDITOR" >&2; exit 1
 fi
 
@@ -1197,7 +1213,9 @@ warn_if_ignored() {
   fi
 }
 
-if [[ "$EDITOR" == "all" ]]; then
+if [[ "$EDITOR" == "grok-hooks" ]]; then
+  [[ "$MODE" == "copy" ]] && warn_if_ignored ".revealui/adapters"
+elif [[ "$EDITOR" == "all" ]]; then
   for e in revealui cursor zed vscode claude agents; do
     should_skip_editor "$e" && continue
     if [[ "$MODE" == "copy" ]]; then

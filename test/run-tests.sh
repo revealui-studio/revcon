@@ -1049,6 +1049,23 @@ test_grok_hooks_real_profile() {
   $ok && pass "$name" || fail "$name"
 }
 
+test_grok_hooks_only_editor() {
+  local name="--editor grok-hooks writes only hook templates and leaves native and vendor trees alone"
+  setup_hook_fixture
+  local target="$TMP_ROOT/grok-hooks-only" ok=true out
+  mkdir -p "$target/.claude/rules"
+  echo 'project-owned rule' > "$target/.claude/rules/policy.md"
+  run_script link.sh --target "$target" --profile revealfleet --editor grok-hooks --mode copy >/dev/null 2>&1 || ok=false
+  [[ -f "$target/.revealui/adapters/grok/hooks/nonukes.json" && -f "$target/.revealui/adapters/grok/.revcon-manifest.json" ]] || ok=false
+  [[ ! -e "$target/.revealui/content" && ! -e "$target/.grok" && "$(cat "$target/.claude/rules/policy.md")" == 'project-owned rule' ]] || ok=false
+  rm -rf "$FIXTURE_REVCON/profiles/revealfleet/adapters"
+  local target2="$TMP_ROOT/grok-hooks-only-empty"
+  mkdir -p "$target2"
+  if out="$(run_script link.sh --target "$target2" --profile revealfleet --editor grok-hooks --mode copy 2>&1)"; then ok=false; fi
+  [[ "$out" == *"no Grok hook templates"* && ! -e "$target2/.revealui" ]] || ok=false
+  $ok && pass "$name" || fail "$name"
+}
+
 # Run all scenarios
 # ---------------------------------------------------------------------------
 test_native_policy_requires_content
@@ -1058,6 +1075,7 @@ test_native_policy_real_profile
 test_grok_hooks_distribution
 test_grok_hooks_admission
 test_grok_hooks_real_profile
+test_grok_hooks_only_editor
 test_native_unlink_rejects_manifest_escape
 test_vendor_unlink_rejects_parent_escape
 test_vendor_unlink_rejects_symlink_escape

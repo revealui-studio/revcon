@@ -346,5 +346,7 @@ Hook templates never project into `.claude` or `.grok`.
   project's own harness generator) is preserved and reported, never replaced.
 - Guard hooks fail closed (exit 2) when their launcher-installed script or
   `node` is missing, so a broken install is visible instead of silent.
+- `--editor grok-hooks` writes only the hook templates. Use it for a target
+  whose rules come from another owner, such as a project harness generator.
 - Verify a target with
   `bash scripts/verify-copy-lockstep.sh --target <repo> --dot .revealui/adapters/grok`.

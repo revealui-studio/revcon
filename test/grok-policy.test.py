@@ -14,6 +14,11 @@
    chrt, stdbuf and env wrappers. The model is an approximation. The
    authoritative check is a live Grok session after the owner install.
 3. Copy rules: no em dash (U+2014) or en dash (U+2013) in the policy files.
+4. Hook runtime: the literal template hook commands run against a scratch
+   copy of guards/revkit-guard (root prefix and owner rewritten, the way the
+   guard suite does it) and deny (exit 2) when the wrapper, node or the helper
+   is missing, and when the helper hangs, crashes, dies on a signal or exits
+   with an odd code. Skipped when node, find or timeout is absent.
 
 Usage: python3 test/grok-policy.test.py   (Python 3.11+, stdlib only)
 """
@@ -21,10 +26,15 @@ Usage: python3 test/grok-policy.test.py   (Python 3.11+, stdlib only)
 from __future__ import annotations
 
 import fnmatch
+import os
 import pathlib
 import re
 import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -33,17 +43,27 @@ README = ROOT / "policy" / "grok" / "README.md"
 MARKER = "# managed-by: revcon policy/grok/requirements.toml"
 WRAPPERS = {"timeout", "nice", "ionice", "chrt", "stdbuf", "env"}
 
-# The only hooks the template may carry: enforced from /etc/grok, started
-# through /usr/bin/env -i (no inherited environment), a root-owned node and
-# guard-runner.js, on root-owned scripts under /usr/local/lib/revkit. The
-# installer checks the same, types included.
-def _hook(script: str) -> dict:
+GUARD = ROOT / "guards" / "revkit-guard"
+GUARD_PATH = "/usr/local/lib/revkit/hooks/revkit-guard"
+HOOK_TIMEOUT = 15
+
+
+# The only hooks the template may carry: enforced from /etc/grok, a literal
+# shell command (no $ anywhere: Grok expands $NAME in a hook command from its
+# own environment) that blocks when the root-owned wrapper is missing and maps
+# every wrapper failure to exit 2. Byte-identical to the hook templates next
+# to guards/revkit-guard. The installer checks the same, types included.
+def guard_cmd(name: str) -> str:
+    return ("[ -x /usr/local/lib/revkit/hooks/revkit-guard ] || { printf '%s\\n' "
+            f"'BLOCKED by the {name} guard: /usr/local/lib/revkit/hooks/revkit-guard is missing "
+            "or not executable. The RevKit root installer must install it. Shell commands stay "
+            "blocked until this is fixed.' >&2; exit 2; }; "
+            f"/usr/local/lib/revkit/hooks/revkit-guard {name} || exit 2")
+
+
+def _hook(name: str) -> dict:
     return {"matcher": "Bash|run_terminal_command", "hooks": [
-        {"type": "command", "command": "/usr/bin/env",
-         "args": ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node",
-                  "/usr/local/lib/revkit/hooks/guard-runner.js",
-                  f"/usr/local/lib/revkit/hooks/{script}"],
-         "timeout": 10}]}
+        {"type": "command", "command": guard_cmd(name), "timeout": HOOK_TIMEOUT}]}
 
 
 def _same(a, b) -> bool:
@@ -56,7 +76,27 @@ def _same(a, b) -> bool:
     return a == b
 
 
-ENFORCED_HOOKS = {"PreToolUse": [_hook("nonukes.js"), _hook("dirty-checkout-guard.js")]}
+ENFORCED_HOOKS = {"PreToolUse": [_hook("nonukes"), _hook("dirty-checkout")]}
+
+# The round 5 form: env -i, node and guard-runner.js through args. It fails
+# open (no node: env exits 127; no runner: node exits 1; Grok blocks only on
+# exit 2), so it must be rejected.
+R5_HOOKS = {"PreToolUse": [
+    {"matcher": "Bash|run_terminal_command", "hooks": [
+        {"type": "command", "command": "/usr/bin/env",
+         "args": ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node",
+                  "/usr/local/lib/revkit/hooks/guard-runner.js",
+                  f"/usr/local/lib/revkit/hooks/{s}"],
+         "timeout": 10}]} for s in ("nonukes.js", "dirty-checkout-guard.js")]}
+
+
+def hooks_errors(hooks) -> list[str]:
+    errs = []
+    if not _same(hooks, ENFORCED_HOOKS):
+        errs.append("[hooks] must be exactly the nonukes and dirty-checkout revkit-guard PreToolUse hooks")
+    if "$" in repr(hooks):
+        errs.append("[hooks] must not contain $ (Grok expands it from its own environment)")
+    return errs
 
 MUST_DENY = [
     # npm / npx
@@ -390,8 +430,8 @@ def check_structure(text: str, data: dict) -> list[str]:
         fail(f"missing marker line: {MARKER}")
     if set(data) != {"permission", "hooks"}:
         fail(f"top-level keys must be exactly [permission] and [hooks], got {sorted(data)}")
-    if not _same(data.get("hooks"), ENFORCED_HOOKS):
-        fail("[hooks] must be exactly the nonukes and dirty-checkout-guard PreToolUse hooks")
+    for e in hooks_errors(data.get("hooks")):
+        fail(e)
     perm = data.get("permission", {})
     if set(perm) != {"deny"}:
         fail(f"[permission] may only set deny (tighten only), got {sorted(perm)}")
@@ -490,11 +530,150 @@ def check_copy() -> None:
     print("PASS: no em or en dash in policy files")
 
 
+def check_hook_shapes() -> None:
+    import copy
+    bad = {"the round 5 env -i guard-runner.js form": R5_HOOKS}
+    h = copy.deepcopy(ENFORCED_HOOKS); h["PreToolUse"][0]["hooks"][0]["timeout"] = 10
+    bad["timeout 10"] = h
+    h = copy.deepcopy(ENFORCED_HOOKS); h["PreToolUse"][0]["hooks"][0]["timeout"] = 15.0
+    bad["timeout 15.0"] = h
+    h = copy.deepcopy(ENFORCED_HOOKS)
+    h["PreToolUse"][0]["hooks"][0]["command"] = guard_cmd("nonukes").replace("|| exit 2", "|| exit $RC")
+    bad["a $ in the command"] = h
+    h = copy.deepcopy(ENFORCED_HOOKS)
+    h["PreToolUse"][0]["hooks"][0]["command"] = guard_cmd("nonukes").removesuffix(" || exit 2")
+    bad["no trailing || exit 2"] = h
+    h = copy.deepcopy(ENFORCED_HOOKS)
+    h["PreToolUse"][0]["hooks"][0]["command"] = guard_cmd("nonukes").split("; ", 1)[1].split("}; ", 1)[-1]
+    bad["no wrapper presence check"] = h
+    h = copy.deepcopy(ENFORCED_HOOKS); h["PreToolUse"][0]["hooks"][0]["args"] = ["nonukes"]
+    bad["an args list"] = h
+    for label, hooks in bad.items():
+        if not hooks_errors(hooks):
+            fail(f"validator accepted {label}")
+    if not GUARD.is_file():
+        fail(f"missing {GUARD.relative_to(ROOT)}")
+        return
+    g = GUARD.read_text(encoding="utf-8")
+    if not g.startswith("#!/bin/sh\n") or "\nX=\n" not in g:
+        fail("guards/revkit-guard must start with #!/bin/sh and hold an empty X= line")
+    m = re.search(r'"\$T" -k (\d+) (\d+) "\$N" "\$H"', g)
+    if not m:
+        fail("guards/revkit-guard: no timeout -k <grace> <limit> helper run found")
+    elif HOOK_TIMEOUT - (int(m.group(1)) + int(m.group(2))) < 3:
+        fail(f"hook timeout {HOOK_TIMEOUT} is not above the wrapper limit {m.group(2)} s plus {m.group(1)} s grace with margin")
+    print(f"PASS: hook shapes ({len(bad)} bad forms rejected, timeout {HOOK_TIMEOUT} above the wrapper limit)")
+
+
+HELPERS = {
+    "allow": "process.stdin.resume(); process.stdin.on('end', () => process.exit(0));",
+    "deny": "process.stderr.write('BLOCKED by the test helper\\n'); process.exit(2);",
+    "hang": "setTimeout(() => process.exit(0), 60000);",
+    "crash": "throw new Error('boom');",
+    "signal": "process.kill(process.pid, 'SIGKILL');",
+    "odd": "process.exit(3);",
+    "envcheck": "process.exit(process.env.NODE_OPTIONS || process.env.ALLOW_DIRTY_CHECKOUT ? 2 : 0);",
+}
+
+
+def check_runtime() -> None:
+    node = shutil.which("node")
+    if not node or not all(os.access(p, os.X_OK) for p in ("/usr/bin/find", "/usr/bin/timeout", "/usr/bin/env", "/bin/sh")):
+        print("SKIP: hook runtime (node, find, timeout, env or sh missing)")
+        return
+    if not GUARD.is_file():
+        return
+    uid = os.getuid()
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="grok-guard-"))
+    try:
+        root = tmp / "r"
+        r = root / "usr/local/lib/revkit"
+        guard_text = GUARD.read_text(encoding="utf-8")
+        guard_text = re.sub(r"(?m)^X=$", f"X={root}", guard_text).replace("-user 0", f"-user {uid}")
+        cases = 0
+
+        def build(helper: str, name: str = "nonukes") -> pathlib.Path:
+            if root.exists():
+                shutil.rmtree(root)
+            for d in (root, root / "usr", root / "usr/local", root / "usr/local/lib", r, r / "hooks", r / "bin"):
+                d.mkdir(exist_ok=True)
+                d.chmod(0o755)
+            shutil.copyfile(os.path.realpath(node), r / "bin/node")
+            (r / "bin/node").chmod(0o755)
+            for h in ("nonukes.js", "dirty-checkout-guard.js"):
+                (r / "hooks" / h).write_text(HELPERS[helper] + "\n", encoding="utf-8")
+                (r / "hooks" / h).chmod(0o644)
+            (r / "hooks/revkit-guard").write_text(guard_text, encoding="utf-8")
+            (r / "hooks/revkit-guard").chmod(0o755)
+            return r
+
+        def run(name: str, env_extra: dict | None = None) -> tuple[int, float, str]:
+            cmd = guard_cmd(name).replace(GUARD_PATH, str(r / "hooks/revkit-guard"))
+            env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp)}
+            env.update(env_extra or {})
+            t0 = time.monotonic()
+            p = subprocess.run(["/bin/sh", "-c", cmd], input=b'{"tool_name":"Bash","tool_input":{"command":"ls"}}',
+                               capture_output=True, env=env, timeout=30)
+            return p.returncode, time.monotonic() - t0, p.stderr.decode(errors="replace")
+
+        def expect(label: str, want: int, name: str = "nonukes", env_extra: dict | None = None,
+                   max_s: float | None = None) -> None:
+            nonlocal cases
+            cases += 1
+            rc, dt, err = run(name, env_extra)
+            if rc != want:
+                fail(f"hook runtime: {label}: exit {rc}, want {want} ({err.strip()[:160]})")
+            elif want == 2 and "BLOCKED" not in err:
+                fail(f"hook runtime: {label}: exit 2 without a BLOCKED reason")
+            elif max_s is not None and dt > max_s:
+                fail(f"hook runtime: {label}: took {dt:.1f} s, want under {max_s} s")
+
+        build("allow"); expect("benign helper allows (nonukes)", 0)
+        expect("benign helper allows (dirty-checkout)", 0, "dirty-checkout")
+        build("deny"); expect("helper deny", 2)
+        build("allow"); (r / "hooks/revkit-guard").unlink(); expect("wrapper removed", 2)
+        build("allow"); (r / "hooks/revkit-guard").chmod(0o644); expect("wrapper not executable", 2)
+        build("allow"); (r / "bin/node").unlink(); expect("node removed", 2)
+        build("allow"); (r / "hooks/nonukes.js").unlink(); expect("helper removed (nonukes)", 2)
+        build("allow"); (r / "hooks/dirty-checkout-guard.js").unlink()
+        expect("helper removed (dirty-checkout)", 2, "dirty-checkout")
+        build("allow"); (r / "hooks/nonukes.js").write_text("", encoding="utf-8"); expect("helper empty", 2)
+        build("allow"); (r / "hooks/nonukes.js").chmod(0o664); expect("helper group writable", 2)
+        build("allow"); (r / "bin/node").unlink(); (r / "bin/node").symlink_to(os.path.realpath(node))
+        expect("node a symlink", 2)
+        build("allow"); (r / "hooks").chmod(0o775); expect("hooks dir group writable", 2)
+        build("allow"); (root / "usr").chmod(0o777); expect("parent usr world writable", 2)
+        build("hang"); expect("helper hangs (6 s limit)", 2, max_s=HOOK_TIMEOUT - 3)
+        build("crash"); expect("helper crashes", 2)
+        build("signal"); expect("helper killed by a signal", 2)
+        build("odd"); expect("helper exits 3", 2)
+        build("envcheck")
+        expect("NODE_OPTIONS and ALLOW_DIRTY_CHECKOUT do not reach the helper", 0,
+               env_extra={"NODE_OPTIONS": "--no-warnings", "ALLOW_DIRTY_CHECKOUT": "1"})
+        build("deny"); (tmp / "evil.js").write_text("process.exit(0);\n", encoding="utf-8")
+        expect("NODE_OPTIONS --require cannot turn a deny into an allow", 2,
+               env_extra={"NODE_OPTIONS": f"--require {tmp}/evil.js"})
+        build("allow")
+        cases += 1
+        p = subprocess.run(["/bin/sh", str(r / "hooks/revkit-guard"), "other"], input=b"{}", capture_output=True,
+                           env={"PATH": "/usr/bin:/bin"}, timeout=30)
+        if p.returncode != 2:
+            fail(f"hook runtime: unknown guard name: exit {p.returncode}, want 2")
+        print(f"PASS: hook runtime ({cases} cases)" if FAILURES == 0 else "INFO: hook runtime ran with failures above")
+    finally:
+        for d in tmp.rglob("*"):
+            if d.is_dir() and not d.is_symlink():
+                d.chmod(0o755)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     text, data = load()
     patterns = check_structure(text, data)
     check_coverage(patterns)
     check_copy()
+    check_hook_shapes()
+    check_runtime()
     if FAILURES:
         print(f"{FAILURES} failure(s)")
         return 1

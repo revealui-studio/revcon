@@ -314,25 +314,29 @@ deny = [
 # and later mark them [policy]: the agent cannot disable or remove them (1.0.44
 # does not run them at all). nonukes blocks nuclear git options (--no-verify,
 # force push, push to test or main, hooksPath to /dev/null);
-# dirty-checkout-guard blocks a branch switch on a dirty working tree.
-# - env -i with a fixed PATH: no inherited NODE_OPTIONS, NODE_PATH,
-#   LD_PRELOAD, LD_LIBRARY_PATH, GIT_DIR or ALLOW_DIRTY_CHECKOUT reaches the
-#   hook, so the launch environment cannot turn a deny into an allow.
-# - guard-runner.js gives the script 8 s and turns a crash, a signal, an odd
-#   exit code or a timeout into a deny (exit 2).
-# - node, the runner and the scripts are root-owned under /usr/local/lib/revkit
-#   (installer --install-hooks; --check verifies the chain). Until they are
-#   there the hooks cannot start and calls go through.
-# failClosed is not set: it would also deny every call the hook allows with
-# empty output. allow_managed_hooks_only = true is a later step, not set here.
+# dirty-checkout blocks a branch switch on a dirty working tree.
+# Both call one root-owned wrapper by its literal path,
+# /usr/local/lib/revkit/hooks/revkit-guard (source: revcon guards/revkit-guard).
+# - The command checks the wrapper first: missing or not executable exits 2.
+# - The wrapper re-runs itself under env -i (PATH=/usr/bin:/bin), checks that
+#   /, /usr, /usr/local, /usr/local/lib and the revkit, hooks and bin dirs are
+#   root-owned and not group or other writable, that the helper and a real
+#   node copy are root-owned, then runs the helper with a 6 s limit. Exit 0
+#   allows, 2 blocks, anything else (crash, signal, timeout, odd exit) exits 2.
+# - "|| exit 2" maps any other wrapper failure to a block.
+# - timeout = 15 is above the wrapper's 6 s plus 1 s kill grace, so Grok never
+#   times the hook out first (a Grok timeout would let the call through).
+# failClosed is not set: the command maps every failure to exit 2 itself.
+# allow_managed_hooks_only = true is a later step, not set here.
+
 [[hooks.PreToolUse]]
 matcher = "Bash|run_terminal_command"
 hooks = [
-  { type = "command", command = "/usr/bin/env", args = ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node", "/usr/local/lib/revkit/hooks/guard-runner.js", "/usr/local/lib/revkit/hooks/nonukes.js"], timeout = 10 },
+  { type = "command", command = "[ -x /usr/local/lib/revkit/hooks/revkit-guard ] || { printf '%s\\n' 'BLOCKED by the nonukes guard: /usr/local/lib/revkit/hooks/revkit-guard is missing or not executable. The RevKit root installer must install it. Shell commands stay blocked until this is fixed.' >&2; exit 2; }; /usr/local/lib/revkit/hooks/revkit-guard nonukes || exit 2", timeout = 15 },
 ]
 
 [[hooks.PreToolUse]]
 matcher = "Bash|run_terminal_command"
 hooks = [
-  { type = "command", command = "/usr/bin/env", args = ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node", "/usr/local/lib/revkit/hooks/guard-runner.js", "/usr/local/lib/revkit/hooks/dirty-checkout-guard.js"], timeout = 10 },
+  { type = "command", command = "[ -x /usr/local/lib/revkit/hooks/revkit-guard ] || { printf '%s\\n' 'BLOCKED by the dirty-checkout guard: /usr/local/lib/revkit/hooks/revkit-guard is missing or not executable. The RevKit root installer must install it. Shell commands stay blocked until this is fixed.' >&2; exit 2; }; /usr/local/lib/revkit/hooks/revkit-guard dirty-checkout || exit 2", timeout = 15 },
 ]

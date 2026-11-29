@@ -1,0 +1,70 @@
+#!/bin/sh
+# RevKit guard wrapper for the Grok nonukes and dirty-checkout hooks.
+#
+# The RevKit root installer places this file at
+# /usr/local/lib/revkit/hooks/revkit-guard (owner root, group root, mode 0755).
+# The Grok hook templates call it by that literal path and hold no shell
+# variables, because Grok expands $NAME and ${NAME} in a hook command from its
+# own environment when it loads the config. Every check lives here, inside the
+# root-owned directory chain it verifies.
+#
+# Usage: revkit-guard nonukes | revkit-guard dirty-checkout
+# Exit 0 allows. Exit 2 blocks with a BLOCKED reason on stderr. Every failure
+# blocks. The hook input arrives on stdin and is passed to the helper as is.
+
+# Run once more under an empty environment, so nothing the caller exported
+# (NODE_OPTIONS, NODE_PATH, LD_*, IFS, PATH or any single-letter name) reaches
+# the checks or the helper.
+if [ "${1:-}" != --scrubbed ]; then
+  exec /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /bin/sh "$0" --scrubbed "$@"
+  printf '%s\n' "BLOCKED by the RevKit guard: /usr/bin/env or /bin/sh is missing. Shell commands stay blocked until this is fixed." >&2
+  exit 2
+fi
+shift
+
+# Root prefix of the checked tree. Empty in every installed copy; only the
+# test suite rewrites this line in its own scratch copy.
+X=
+R="$X/usr/local/lib/revkit"
+F=/usr/bin/find
+T=/usr/bin/timeout
+
+name="${1:-}"
+case "$name" in
+  nonukes) helper=nonukes.js ;;
+  dirty-checkout) helper=dirty-checkout-guard.js ;;
+  *)
+    printf '%s\n' "BLOCKED by the RevKit guard: unknown guard name. Shell commands stay blocked until this is fixed." >&2
+    exit 2
+    ;;
+esac
+H="$R/hooks/$helper"
+N="$R/bin/node"
+
+b() {
+  printf '%s\n' "BLOCKED by the $name guard: $1 Shell commands stay blocked until this is fixed." >&2
+  exit 2
+}
+
+[ -x "$F" ] && [ -x "$T" ] || b "$F or $T is missing."
+
+# Every directory from / down to the RevKit dirs must be a real directory
+# owned by root that group and other cannot write.
+for d in "$X/" "$X/usr" "$X/usr/local" "$X/usr/local/lib" "$R" "$R/hooks" "$R/bin"; do
+  [ -n "$("$F" "$d" -prune -type d -user 0 ! -perm -020 ! -perm -002 2>/dev/null)" ] ||
+    b "$d must be a root-owned directory, not a symlink, that group and other cannot write. The RevKit root installer creates $R, and every directory above it must stay root-owned."
+done
+
+[ -n "$("$F" "$H" -prune -type f -user 0 ! -perm -020 ! -perm -002 -size +0 2>/dev/null)" ] ||
+  b "required helper $helper at $H is missing, empty, a symlink, not root-owned, or writable by group or other. The RevKit root installer must install it before this repo is used."
+
+[ ! -L "$N" ] || b "node at $N is a symlink. The RevKit root installer must place a real root-owned copy there."
+[ -n "$("$F" "$N" -prune -type f -user 0 ! -perm -020 ! -perm -002 -perm -0100 2>/dev/null)" ] ||
+  b "node at $N is missing, not root-owned, not executable, or writable by group or other, so $helper cannot run."
+
+"$T" -k 1 6 "$N" "$H"
+case $? in
+  0) exit 0 ;;
+  2) exit 2 ;;
+  *) b "$helper crashed or timed out." ;;
+esac

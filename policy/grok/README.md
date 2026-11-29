@@ -79,49 +79,68 @@ narrowed further. A path ending in `/su` (`ls /tmp/su`) is denied too.
 
 Two PreToolUse hooks on the shell tool, `nonukes` (no `--no-verify`, force
 push, push to `test` or `main`, `core.hooksPath=/dev/null`) and
-`dirty-checkout-guard` (no branch switch on a dirty working tree). Each runs
-`/usr/bin/env -i PATH=/usr/bin:/bin /usr/local/lib/revkit/bin/node
-/usr/local/lib/revkit/hooks/guard-runner.js /usr/local/lib/revkit/hooks/<script>`
-through `args` (no shell). Hooks from the root-owned `/etc/grok` layer are
-enforced: Grok shows them as `[policy]`, and the agent cannot disable them or
-remove their source.
+`dirty-checkout` (no branch switch on a dirty working tree). Each is one
+literal shell command, with no `$` anywhere:
 
-- `env -i`: a hook inherits the Grok session's environment. Live on 1.0.92,
-  with the earlier form (node run directly), `NODE_OPTIONS=--require=<file>`
-  exported before Grok made node load a file that exits 0, and
-  `ALLOW_DIRTY_CHECKOUT=1` hit the guard's own escape hatch: both turned the
-  dirty-tree deny into an allow. `env -i` starts node with an empty
-  environment plus a fixed `PATH`, so `NODE_OPTIONS`, `NODE_PATH`,
-  `LD_PRELOAD`, `LD_LIBRARY_PATH`, `GIT_DIR` and the escape hatch never reach
-  it. The installer and the test require exactly this form.
-- `guard-runner.js` (shipped by revkit) runs the named script, which must sit
-  in its own directory and be one of the two, as a child process with an
-  8 second deadline. A crash, a timeout, a signal, an exit code other than 0
-  or 2, or any error in the runner itself becomes a deny (exit 2). The hook
-  `timeout` is 10 seconds, so the runner answers first.
-- The runner, scripts and node must be installed root-owned at those paths
-  before the hooks do anything. A hook whose program is missing lets the call
-  through, so revkit `install-grok-policy.sh --check` fails (exit 1,
-  "enforced hooks inactive") when node or a script is missing, not a regular
-  file, not root-owned, group or world writable, or under a parent directory
-  that is not root-owned or is writable, up to `/`. `--install-hooks` copies a
-  real node binary (not a symlink) and the three scripts, pinned by a manifest
-  sha256.
+    [ -x /usr/local/lib/revkit/hooks/revkit-guard ] || { printf ... >&2; exit 2; }; /usr/local/lib/revkit/hooks/revkit-guard nonukes || exit 2
+
+(`dirty-checkout` for the second; the full text is in the template). Hooks
+from the root-owned `/etc/grok` layer are enforced: Grok shows them as
+`[policy]`, and the agent cannot disable them or remove their source.
+
+- One runtime: `guards/revkit-guard` in this repo is the single source of the
+  wrapper, installed root-owned at `/usr/local/lib/revkit/hooks/revkit-guard`.
+  The hook templates elsewhere in revcon call the same path in the same form.
+- No `$`: Grok expands `$NAME` and `${NAME}` in a hook command from its own
+  environment, and 1.0.92 refuses a command it cannot check. All variables
+  live inside the wrapper.
+- Fail closed: Grok blocks only on exit 2. The command exits 2 when the
+  wrapper is missing or not executable, and `|| exit 2` turns any other
+  wrapper failure into a block. The wrapper re-runs itself under `env -i`
+  with `PATH=/usr/bin:/bin`, so `NODE_OPTIONS`, `NODE_PATH`, `LD_*`,
+  `GIT_DIR` and `ALLOW_DIRTY_CHECKOUT` never reach node (live on 1.0.92, the
+  earlier direct form let `NODE_OPTIONS=--require=<file>` and
+  `ALLOW_DIRTY_CHECKOUT=1` turn a deny into an allow). It then checks that
+  `/`, `/usr`, `/usr/local`, `/usr/local/lib`, the revkit dir and its `hooks`
+  and `bin` are root-owned and not group or other writable, that the helper
+  is a non-empty root-owned file and that `bin/node` is a real root-owned
+  executable, and runs the helper under `timeout -k 1 6`. Exit 0 allows, 2
+  blocks, anything else (crash, signal, timeout, odd exit) blocks.
+- The hook `timeout` is 15 seconds, above the wrapper's 6 seconds plus 1
+  second kill grace, so the wrapper answers before Grok gives up (a Grok
+  timeout lets the call through).
+- The round 5 form (`/usr/bin/env -i ... node guard-runner.js` through
+  `args`) failed open: with node missing env exits 127, with the runner
+  missing node exits 1. The installer and the test reject it.
+- Installer manifest (revkit `install-grok-policy.sh`, one list for
+  `--install-hooks` and `--check`, everything root:root, no symlinks): the
+  revkit dir, `hooks` and `bin` 0755; `hooks/revkit-guard` 0755;
+  `hooks/nonukes.js` and `hooks/dirty-checkout-guard.js` 0644; `bin/node`
+  0755, a real ELF copy; parents `/`, `/usr`, `/usr/local`, `/usr/local/lib`
+  root-owned and not group or other writable; `/usr/bin/env`, `/bin/sh`,
+  `/usr/bin/find`, `/usr/bin/timeout` root-owned with each symlink hop
+  checked. `--check` fails (exit 1, "enforced hooks inactive") on any
+  difference, exact modes included. `--install-hooks` is pinned by a
+  manifest sha256 over the three hook files and by `--expect-node-sha256`,
+  and refuses a `--node` source outside a root-owned chain (an nvm, fnm or
+  other user-owned node).
 - Grok 1.0.44 does not run `/etc/grok` hooks at all; 1.0.92 does. `--check`
   also fails with "enforced hooks inactive" when any Grok binary in use (the
   one on `PATH`, `~/.grok/bin/grok`, and the agent runtime's pinned grok) is
-  older than 1.0.92.
-- `failClosed` is not set, because it would also deny every call the hook
-  allows with empty output. The runner covers the failure cases instead.
+  older than 1.0.92. A binary outside a root-owned chain is not run at all
+  (a script could print any version) unless pinned with
+  `--expect-grok-sha256`, so a user-owned `~/.grok/bin/grok` fails the check
+  until it is pinned or replaced by a root-owned copy.
+- Residual risk: Grok runs a command hook through a shell. If Grok is
+  launched with a `PATH` the launching account controls and resolves `sh`
+  from it, a fake `sh` could exit 0 before the wrapper runs. The root-owned
+  `/etc/grok` files, the wrapper and the helpers are unaffected; the defense
+  is launching Grok with a fixed system `PATH`.
+- `failClosed` is not set: the command maps every failure to exit 2 itself.
 - `allow_managed_hooks_only = true` (only enforced hooks run) is a later step
   and is not set now. The installer refuses it until then.
-- The installer accepts exactly these two hooks and nothing else, types
-  included (a `timeout` of `10.0` is refused).
-- Live: Grok 1.0.92 ran both hooks from a simulated `/etc/grok` and denied
-  `git commit --no-verify`, `git commit -n`, `git switch -c` and
-  `git checkout -b` on a dirty tree, also with `NODE_OPTIONS` or
-  `ALLOW_DIRTY_CHECKOUT=1` exported, and allowed a branch switch on a clean
-  tree. Grok 1.0.44 did not run them, so on 1.0.44 only the deny rules apply.
+- The installer and the test accept exactly these two hooks and nothing
+  else, types included (a `timeout` of `15.0` or `10` is refused).
 - Owner steps before the hooks count: bind the agent runtime's grok to 1.0.92
   or later through its accepted updater, land `dirty-checkout-guard.js` on the
   hooks repo for review, then run `--install-hooks` with the reviewed manifest

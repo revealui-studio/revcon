@@ -311,8 +311,10 @@ deny = [
 ]
 
 # Enforced PreToolUse hooks. From the root-owned /etc/grok layer Grok 1.0.92
-# and later mark them [policy]: the agent cannot disable or remove them (1.0.44
-# does not run them at all). nonukes blocks nuclear git options (--no-verify,
+# and later mark them [policy]: the agent cannot disable or remove them. Live
+# (round 6), Grok 1.0.44 and 1.0.92 both ran this literal form from a simulated
+# /etc/grok; the earlier args forms did not run on 1.0.44. The installer keeps
+# a 1.0.92 floor. nonukes blocks nuclear git options (--no-verify,
 # force push, push to test or main, hooksPath to /dev/null);
 # dirty-checkout blocks a branch switch on a dirty working tree.
 # Both call one root-owned wrapper by its literal path,

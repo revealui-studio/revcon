@@ -124,7 +124,10 @@ from the root-owned `/etc/grok` layer are enforced: Grok shows them as
   manifest sha256 over the three hook files and by `--expect-node-sha256`,
   and refuses a `--node` source outside a root-owned chain (an nvm, fnm or
   other user-owned node).
-- Grok 1.0.44 does not run `/etc/grok` hooks at all; 1.0.92 does. `--check`
+- Live (round 6), Grok 1.0.44 and 1.0.92 both ran these literal hooks from a
+  simulated `/etc/grok`. The earlier args forms (rounds 4 and 5) did not run
+  on 1.0.44, which let the dirty checkout cases through. The installer keeps
+  1.0.92 as the reviewed floor: `--check`
   also fails with "enforced hooks inactive" when any Grok binary in use (the
   one on `PATH`, `~/.grok/bin/grok`, and the agent runtime's pinned grok) is
   older than 1.0.92. A binary outside a root-owned chain is not run at all
@@ -235,13 +238,18 @@ Live check before install: Grok 1.0.44 and 1.0.92 ran headless against a local
 stand-in model, with this file at a simulated `/etc/grok` (unprivileged user and
 mount namespace with an overlay on `/etc`; the real `/etc` is not written).
 Of 120 sample commands (100 must-deny, 20 must-run, 15 of the deny cases
-the unsplittable forms above), with the runner and hook scripts in place
-under a simulated `/usr/local/lib/revkit`: 1.0.92 denied all 100 (95 by a
-rule, 5 by the enforced hooks) and ran 18 of 20; `echo $HOME` and
+the unsplittable forms above), with `revkit-guard`, node and the hook
+scripts in place (round 6, the literal hook form): 1.0.92 denied all 100
+(95 by a rule, 5 by the enforced hooks) and ran 18 of 20; `echo $HOME` and
 `ls -la $TMPDIR` were refused as uncheckable (not denied by a rule). 1.0.44
-denied 98 by a rule and ran all 20; the 2 it let through are the dirty
-checkout cases, because 1.0.44 does not run the `/etc/grok` hooks. The Read
-and grep tools still read `/usr/local/lib/revkit` on both versions. An
+denied all 100 the same way (95 by a rule, 5 by the hooks) and ran all 20.
+A clean-tree branch switch ran, and the dirty-tree switch stayed denied with
+`NODE_OPTIONS=--require=<file that exits 0>` or `ALLOW_DIRTY_CHECKOUT=1`
+exported, on both versions. With the wrapper, node or the helper removed,
+or the helper hanging or crashing, every shell call was denied; the
+unmodified wrapper inside the namespace (where `/` is not owned by the
+mapped root) denied every call too. The Read and grep tools still read
+`/usr/local/lib/revkit` on both versions. An
 empty policy let `npm`, `vercel` and `echo $HOME` run. Privilege commands
 were proven against harmless stubs bind-mounted over the real binaries;
 the real ones never ran.

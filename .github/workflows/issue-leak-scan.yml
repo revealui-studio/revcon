@@ -31,6 +31,6 @@ concurrency:
 jobs:
   scan:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
-    uses: revealui-studio/.github/.github/workflows/issue-leak-scan-reusable.yml@e565179c7b3f52e74977229448b89d58708dab9b # .github#8 relay resolution
+    uses: revealui-studio/.github/.github/workflows/issue-leak-scan-reusable.yml@8284f4b3b5b55beabaae5fb2cfb595c8515b5099 # shared default-branch head
     secrets:
       client_leak_patterns: ${{ secrets.CLIENT_LEAK_PATTERNS }}

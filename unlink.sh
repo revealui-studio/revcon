@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# unlink.sh — Remove symlinked editor configs from a target project.
+# unlink.sh — Remove managed editor configs from a target project.
 #
 # Usage:
 #   ./unlink.sh --target ~/revealfleet/revealui
 #   ./unlink.sh --target ~/revealfleet/revealui --editor zed
 #
-# Removes only symlinks that point back into this editor-configs repo.
-# Real files (local overrides, editor state) are left untouched.
-# Empty directories are cleaned up. Gitignore entries are NOT removed
-# (harmless to keep, avoids accidental commits if re-linking later).
+# Removes symlinks that point back into this editor-configs repo, and
+# copy-mode files whose hash still matches the manifest. Real files (local
+# overrides, editor state) are left untouched. A manifest path that escapes
+# the editor directory fails closed before any removal. Empty directories
+# are cleaned up. Gitignore entries are NOT removed (harmless to keep,
+# avoids accidental commits if re-linking later).
 
 set -euo pipefail
 
@@ -25,7 +27,7 @@ Usage: unlink.sh [OPTIONS]
 
 Options:
   --target DIR     Project directory to unlink from (required)
-  --editor NAME    Editor to unlink: revealui, cursor, zed, vscode, claude, agents, all (default: all)
+  --editor NAME    Editor to unlink: revealui, cursor, zed, vscode, claude, grok, agents, all (default: all)
   --skip NAME      Skip a specific editor (repeatable, comma-separated also works)
   --dry-run        Show what would be done without making changes
   -h, --help       Show this help
@@ -79,6 +81,7 @@ declare -A EDITOR_DIRS=(
   [zed]=".zed"
   [vscode]=".vscode"
   [claude]=".claude"
+  [grok]=".grok"
   [agents]=".agents"
 )
 
@@ -93,11 +96,18 @@ unlink_editor() {
     return
   fi
 
+  if [[ -L "$target_dir" ]]; then
+    echo "Error: unsafe editor directory; preserving files" >&2
+    exit 1
+  fi
+
+  # Admit every manifest path before deleting anything. A key such as
+  # "../../secret" or a symlink inside the editor directory must not make
+  # rm follow a path outside this dot-dir.
+  local manifest="$target_dir/.revcon-manifest.json"
   if [[ "$editor" == "revealui" ]]; then
-    [[ ! -L "$target_dir" ]] || { echo "Error: unsafe native policy root" >&2; exit 1; }
-    local native_manifest="$target_dir/.revcon-manifest.json"
-    if [[ -e "$native_manifest" ]]; then
-      if [[ -L "$native_manifest" ]] || ! command -v jq >/dev/null || ! jq -se '
+    if [[ -e "$manifest" ]]; then
+      if [[ -L "$manifest" ]] || ! command -v jq >/dev/null || ! jq -se '
         length == 1 and .[0].mode == "copy" and .[0].editor == "revealui" and
         (.[0].files | type == "object") and
         all(.[0].files | to_entries[];
@@ -106,15 +116,38 @@ unlink_editor() {
           (.key | split("/") | all(.[]; length > 0 and . != "." and . != "..")) and
           (.key | test("[[:cntrl:]]") | not) and
           (.value.sha256 | type == "string" and test("^[0-9a-f]{64}$")))
-      ' "$native_manifest" >/dev/null 2>&1; then
+      ' "$manifest" >/dev/null 2>&1; then
         echo "Error: invalid native policy manifest; preserving files" >&2; exit 1
       fi
       while IFS= read -r rel; do
         local native_dst="$target_dir/$rel" resolved
-        resolved="$(realpath -m -- "$(dirname "$native_dst")")/$(basename "$native_dst")"
+        resolved="$(realpath -m -- "$native_dst")"
         [[ "$resolved" == "$target_dir/"* ]] || { echo "Error: unsafe native policy path; preserving files" >&2; exit 1; }
-      done < <(jq -r '.files | keys[]' "$native_manifest")
+      done < <(jq -r '.files | keys[]' "$manifest")
     fi
+  elif [[ -L "$manifest" ]]; then
+    echo "Error: unsafe copy manifest; preserving files" >&2
+    exit 1
+  elif [[ -f "$manifest" ]] && command -v jq >/dev/null 2>&1; then
+    if ! jq -se '
+      length == 1 and (.[0] | type == "object") and .[0].mode == "copy" and
+      (.[0].files | type == "object") and
+      all(.[0].files | to_entries[];
+        (.key | type == "string") and
+        (.key | startswith("/") | not) and
+        (.key | test("[[:cntrl:]]") | not) and
+        (.key | split("/") | all(.[]; length > 0 and . != "." and . != "..")) and
+        (.value | type == "object") and
+        (.value.sha256 | type == "string" and test("^[0-9a-f]{64}$")))
+    ' "$manifest" >/dev/null 2>&1; then
+      echo "Error: invalid copy manifest; preserving files" >&2
+      exit 1
+    fi
+    while IFS= read -r rel; do
+      local vendor_dst="$target_dir/$rel" resolved
+      resolved="$(realpath -m -- "$vendor_dst")"
+      [[ "$resolved" == "$target_dir/"* ]] || { echo "Error: unsafe copy path; preserving files" >&2; exit 1; }
+    done < <(jq -r '.files | keys[]' "$manifest")
   fi
 
   echo "[$editor] scanning $target_dir"
@@ -136,12 +169,19 @@ unlink_editor() {
 
   # Copy-mode (materialized) dirs: remove manifest-listed copies whose hash
   # still matches the manifest; keep locally-modified files and warn.
-  local manifest="$target_dir/.revcon-manifest.json"
+  # Path admission above already rejected escapes; this loop only removes
+  # keys that stayed inside the editor directory.
   if [[ -f "$manifest" ]]; then
     if command -v jq >/dev/null 2>&1; then
       local kept=0
-      while IFS=$'\t' read -r rel want_hash; do
+      local -a removed_entries=()
+      while IFS=$'\t' read -r rel want_hash source; do
         [[ -n "$rel" ]] || continue
+        if [[ "$editor" == "claude" && "$source" == harnesses:* ]]; then
+          echo "  [keep] $rel - harness owned"
+          ((kept++)) || true
+          continue
+        fi
         local fpath="$target_dir/$rel"
         [[ -f "$fpath" ]] || continue
         local have_hash
@@ -151,6 +191,7 @@ unlink_editor() {
             echo "  [remove] $fpath (materialized copy)"
           else
             rm "$fpath"
+            removed_entries+=("$rel")
             echo "  [remove] $rel"
           fi
           ((REMOVED++)) || true
@@ -158,7 +199,7 @@ unlink_editor() {
           echo "  [keep] $rel - locally modified, not removing"
           ((kept++)) || true
         fi
-      done < <(jq -r '.files | to_entries[] | [.key, .value.sha256] | @tsv' "$manifest" 2>/dev/null)
+      done < <(jq -r '.files | to_entries[] | [.key, .value.sha256, .value.source] | @tsv' "$manifest" 2>/dev/null)
       if [[ $kept -eq 0 ]]; then
         if $DRY_RUN; then
           echo "  [remove] $manifest"
@@ -168,11 +209,30 @@ unlink_editor() {
         fi
         ((REMOVED++)) || true
       else
-        echo "  [keep] .revcon-manifest.json - $kept modified file(s) remain"
+        if ! $DRY_RUN && [[ ${#removed_entries[@]} -gt 0 ]]; then
+          local ledger_tmp removed_json
+          ledger_tmp="$(mktemp "$target_dir/.revcon-manifest.XXXXXX")"
+          removed_json="$(printf '%s\n' "${removed_entries[@]}" | jq -R . | jq -s .)"
+          jq --argjson removed "$removed_json" '.files |= delpaths($removed | map([.]))' "$manifest" > "$ledger_tmp"
+          mv "$ledger_tmp" "$manifest"
+        fi
+        echo "  [keep] .revcon-manifest.json - $kept owned or modified file(s) remain"
       fi
     else
       echo "  [skip] $manifest present but jq not found - cannot verify copies, leaving in place"
     fi
+  fi
+
+  # Projection marker is not a manifest entry. Remove it only when it is ours.
+  local generated_from="$target_dir/.generated-from"
+  if [[ -f "$generated_from" && ! -L "$generated_from" ]] && grep -q '^generated from \.revealui' "$generated_from"; then
+    if $DRY_RUN; then
+      echo "  [remove] $generated_from"
+    else
+      rm "$generated_from"
+      echo "  [remove] .generated-from"
+    fi
+    ((REMOVED++)) || true
   fi
 
   # Clean up empty subdirectories (bottom-up)
@@ -186,7 +246,7 @@ $DRY_RUN && echo "(dry run)"
 echo ""
 
 if [[ "$EDITOR" == "all" ]]; then
-  for e in revealui cursor zed vscode claude agents; do
+  for e in revealui cursor zed vscode claude grok agents; do
     if should_skip_editor "$e"; then
       echo "[$e] skipped (REVCON_SKIP_EDITORS / --skip)"
       continue
@@ -202,5 +262,5 @@ else
 fi
 
 echo ""
-echo "Done: $REMOVED symlinks removed"
+echo "Done: $REMOVED managed entries removed"
 echo "Note: .gitignore entries preserved (safe to keep)"

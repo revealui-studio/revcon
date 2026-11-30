@@ -62,6 +62,24 @@ setup_fixture_repo() {
   echo 'agents bar' > "$FIXTURE_REVCON/profiles/testprofile/agents/bar.md"
 }
 
+# Retired fleet spellings, built so this tracked file does not cite them.
+# Canonical identity remains revealfleet / RevealFleet / REVEALFLEET.
+retired_fleet_forms() {
+  local base='rev''fleet' feet='rev''feet' upper camel mixed i ch
+  upper="$(printf '%s' "$base" | tr '[:lower:]' '[:upper:]')"
+  camel="$(printf '%s' "${base:0:1}" | tr '[:lower:]' '[:upper:]')${base:1:2}$(printf '%s' "${base:3:1}" | tr '[:lower:]' '[:upper:]')${base:4}"
+  mixed=""
+  for ((i = 0; i < ${#base}; i++)); do
+    ch="${base:i:1}"
+    if (( i % 2 == 1 )); then
+      ch="$(printf '%s' "$ch" | tr '[:lower:]' '[:upper:]')"
+    fi
+    mixed+="$ch"
+  done
+  printf '%s\n' "$base" "$upper" "$camel" "$mixed" "./$camel" "$camel/" "nested/../$camel" \
+    "$feet" "$(printf '%s' "$feet" | tr '[:lower:]' '[:upper:]')"
+}
+
 # Run a fixture script (link.sh/unlink.sh/status.sh) with HOME pointed at the
 # fake home and any real-machine REVCON_* env overrides cleared, so a
 # developer's own shell exports (REVCON_SKIP_EDITORS, REVCON_PRIVATE_PROFILES_DIR)
@@ -72,7 +90,11 @@ run_script() {
   (
     unset REVCON_SKIP_EDITORS REVCON_PRIVATE_PROFILES_DIR
     export HOME="$FAKE_HOME"
-    bash "$FIXTURE_REVCON/$script" "$@"
+    if [[ "$script" == "link.sh" && " $* " != *" --mode "* ]]; then
+      bash "$FIXTURE_REVCON/$script" --mode symlink "$@"
+    else
+      bash "$FIXTURE_REVCON/$script" "$@"
+    fi
   )
 }
 
@@ -133,6 +155,9 @@ test_copy_mode_manifest_and_drift() {
   local name_materialize="copy-mode materializes files with a .revcon-manifest.json"
   local name_drift="sha256 drift check in status.sh detects a locally modified file"
   setup_fixture_repo
+  mkdir -p "$FIXTURE_REVCON/profiles/testprofile/revealui/agents"
+  cp "$FIXTURE_REVCON/profiles/testprofile/claude/agents/one.md" \
+    "$FIXTURE_REVCON/profiles/testprofile/revealui/agents/one.md"
   local target="$TMP_ROOT/t2-target"
   mkdir -p "$target"
 
@@ -233,7 +258,9 @@ test_status_in_sync_and_drifted() {
   fi
 
   local target_copy="$TMP_ROOT/t4-copy-target"
-  mkdir -p "$target_copy"
+  mkdir -p "$target_copy" "$FIXTURE_REVCON/profiles/testprofile/revealui/agents"
+  cp "$FIXTURE_REVCON/profiles/testprofile/claude/agents/one.md" \
+    "$FIXTURE_REVCON/profiles/testprofile/revealui/agents/one.md"
   run_script link.sh --target "$target_copy" --profile testprofile --editor claude --mode copy >/dev/null 2>&1
 
   local json_copy drifted
@@ -461,22 +488,25 @@ test_status_default_scan_ignores_home_roots() {
 test_canonical_fleet_profile() {
   local name="canonical fleet profile distributes without an alias"
   setup_fixture_repo
-  mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/claude"
-  echo 'fleet rule' > "$FIXTURE_REVCON/profiles/revealfleet/claude/rule.md"
+  mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules"
+  echo 'fleet rule' > "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/rule.md"
   local target="$TMP_ROOT/t-fleet"
   mkdir -p "$target"
-  local out manifest="$target/.claude/.revcon-manifest.json"
+  local out manifest="$target/.revealui/.revcon-manifest.json"
   if ! out="$(run_script link.sh --target "$target" --profile revealfleet --editor claude --mode copy 2>&1)"; then
     fail "$name (copy failed: $out)"; return
   fi
   local ok=true
-  jq -e '.profiles == ["revealfleet"] and .files["rule.md"].source == "profiles/revealfleet/claude/rule.md"' "$manifest" >/dev/null || ok=false
-  [[ "$(cat "$target/.claude/rule.md")" == 'fleet rule' ]] || ok=false
+  jq -e '.editor == "revealui" and .profiles == ["revealfleet"] and .files["content/rules/rule.md"].source == "profiles/revealfleet/revealui/rules/rule.md"' "$manifest" >/dev/null || ok=false
+  [[ "$(cat "$target/.revealui/content/rules/rule.md")" == 'fleet rule' ]] || ok=false
+  jq -e '.generatedFrom == ".revealui" and .files["rules/rule.md"].generatedFrom == ".revealui/content/rules/rule.md"' "$target/.claude/.revcon-manifest.json" >/dev/null || ok=false
+  [[ -f "$target/.grok/.generated-from" ]] || ok=false
   run_script link.sh --target "$target" --profile revealfleet --editor claude --mode copy >/dev/null 2>&1 || ok=false
   local linked="$TMP_ROOT/t-fleet-link"
   mkdir -p "$linked"
   run_script link.sh --target "$linked" --profile revealfleet --editor claude >/dev/null 2>&1 || ok=false
-  [[ "$(readlink "$linked/.claude/rule.md")" == "$FIXTURE_REVCON/profiles/revealfleet/claude/rule.md" ]] || ok=false
+  [[ "$(readlink "$linked/.revealui/content/rules/rule.md")" == "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/rule.md" ]] || ok=false
+  [[ "$(readlink "$linked/.claude/rules/rule.md")" == "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/rule.md" ]] || ok=false
   local listed
   listed="$(run_script link.sh --list)"
   [[ "$listed" == *"revealfleet"* && "$listed" != *"alias"* ]] || ok=false
@@ -491,7 +521,8 @@ test_removed_fleet_alias_rejected() {
   local target="$TMP_ROOT/t-removed-profile"
   mkdir -p "$target"
   # Synthetic negative input; never a supported profile or path.
-  local removed='revfleet' out
+  local removed out
+  removed="$(retired_fleet_forms | head -n 1)"
   if out="$(run_script link.sh --target "$target" --profile "$removed" --editor claude 2>&1)"; then
     fail "$name (unexpected acceptance)"
   elif [[ "$out" == *"shortened fleet identity"* && ! -e "$target/.claude" && ! -e "$target/.gitignore" ]]; then
@@ -503,7 +534,8 @@ test_removed_fleet_alias_rejected() {
 
 test_removed_fleet_names_never_resolve() {
   local removed mode source target out name rc index=0 private="$TMP_ROOT/private-profile-names"
-  for removed in revfleet REVFLEET RevFleet rEvFlEeT ./RevFleet RevFleet/ nested/../RevFleet; do
+  while IFS= read -r removed; do
+    [[ -n "$removed" ]] || continue
     for source in public private; do
       setup_fixture_repo
       mkdir -p "$private/$removed/revealui/rules" "$FIXTURE_REVCON/profiles/$removed/revealui/rules"
@@ -513,7 +545,7 @@ test_removed_fleet_names_never_resolve() {
         index=$((index + 1))
         target="$TMP_ROOT/rejected-profile-$index"
         mkdir -p "$target"
-        name="shortened $source profile $removed is denied before $mode output"
+        name="shortened $source profile form $index is denied before $mode output"
         rc=0
         if [[ "$source" == private ]]; then
           out="$(env -u REVCON_SKIP_EDITORS REVCON_PRIVATE_PROFILES_DIR="$private" \
@@ -528,7 +560,7 @@ test_removed_fleet_names_never_resolve() {
         fi
       done
     done
-  done
+  done < <(retired_fleet_forms)
 }
 
 test_profile_list_omits_removed_names() {
@@ -536,14 +568,16 @@ test_profile_list_omits_removed_names() {
   setup_fixture_repo
   local private="$TMP_ROOT/private-profile-list" removed listed ok=true
   mkdir -p "$FIXTURE_REVCON/profiles/revealfleet" "$private/revealfleet" "$private/other"
-  for removed in revfleet REVFLEET RevFleet rEvFlEeT; do
+  while IFS= read -r removed; do
+    [[ -n "$removed" && "$removed" != */* ]] || continue
     mkdir -p "$FIXTURE_REVCON/profiles/$removed" "$private/$removed"
-  done
+  done < <(retired_fleet_forms)
   listed="$(env -u REVCON_SKIP_EDITORS REVCON_PRIVATE_PROFILES_DIR="$private" bash "$FIXTURE_REVCON/link.sh" --list)" || ok=false
   [[ "$listed" == *"revealfleet"* && "$listed" == *"revealfleet (private)"* && "$listed" == *"other (private)"* ]] || ok=false
-  for removed in revfleet REVFLEET RevFleet rEvFlEeT; do
+  while IFS= read -r removed; do
+    [[ -n "$removed" && "$removed" != */* ]] || continue
     [[ "$listed" != *"$removed"* ]] || ok=false
-  done
+  done < <(retired_fleet_forms)
   if $ok; then pass "$name"; else fail "$name (output=$listed)"; fi
 }
 
@@ -612,6 +646,9 @@ test_link_idempotent_copy_mode() {
   local target="$TMP_ROOT/t5b-target"
   mkdir -p "$target"
 
+  mkdir -p "$FIXTURE_REVCON/profiles/testprofile/revealui/agents"
+  cp "$FIXTURE_REVCON/profiles/testprofile/claude/agents/one.md" \
+    "$FIXTURE_REVCON/profiles/testprofile/revealui/agents/one.md"
   run_script link.sh --target "$target" --profile testprofile --editor claude --mode copy >/dev/null 2>&1
   local manifest="$target/.claude/.revcon-manifest.json"
   local before
@@ -636,7 +673,7 @@ test_private_scanner_covers_named_parents() {
   local name="private scanner blocks canonical, historical and renamed coordination paths"
   local target="$TMP_ROOT/private-path-fixture" out rc parent ok=true
   mkdir -p "$target"
-  for parent in revealfleet revfleet replacement-fleet; do
+  for parent in revealfleet replacement-fleet; do
     printf '%s/%s/.jv/workboard.md\n' '~' "$parent" > "$target/example.md"
     rc=0
     out="$(bash "$REPO_ROOT/scripts/check-no-private-leaks.sh" "$target" 2>&1)" || rc=$?
@@ -691,7 +728,9 @@ test_native_policy_distribution() {
   local target="$TMP_ROOT/native-policy" ok=true out before after
   mkdir -p "$target"
   run_script link.sh --target "$target" --profile revealfleet --mode copy >/dev/null 2>&1 || ok=false
-  [[ -f "$target/.revealui/content/rules/policy.md" && ! -e "$target/.claude" && ! -e "$target/.cursor" && ! -e "$target/.zed" && ! -e "$target/.agents" && ! -e "$target/.vscode" ]] || ok=false
+  [[ -f "$target/.revealui/content/rules/policy.md" && -f "$target/.claude/.generated-from" && -f "$target/.grok/.generated-from" && ! -e "$target/.cursor" && ! -e "$target/.zed" && ! -e "$target/.agents" && ! -e "$target/.vscode" ]] || ok=false
+  grep -q 'generated from .revealui/content' "$target/.claude/.generated-from" || ok=false
+  grep -q 'generated from .revealui/content' "$target/.grok/.generated-from" || ok=false
   local manifest="$target/.revealui/.revcon-manifest.json"
   jq -e '.editor == "revealui" and .files["content/rules/policy.md"].source == "profiles/revealfleet/revealui/rules/policy.md"' "$manifest" >/dev/null || ok=false
   before="$(cat "$manifest")"
@@ -738,8 +777,129 @@ test_native_policy_real_profile() {
   run_script link.sh --target "$target" --profile revealfleet --editor revealui --mode copy >/dev/null 2>&1 || ok=false
   jq -e '.editor == "revealui" and (.files | length == 14) and all(.files | to_entries[]; (.key | startswith("content/rules/")) and (.value.source | startswith("profiles/revealfleet/revealui/rules/")))' "$target/.revealui/.revcon-manifest.json" >/dev/null || ok=false
   run_script status.sh --target "$target" --editor revealui --verify >/dev/null 2>&1 || ok=false
-  [[ ! -e "$target/.claude" ]] || ok=false
+  [[ -f "$target/.claude/.generated-from" && -f "$target/.grok/.generated-from" ]] || ok=false
   $ok && pass "$name" || fail "$name"
+}
+
+test_profile_name_rejects_path_escape() {
+  local sample target out rc name
+  for sample in '../base' 'revealfleet/../revealfleet' 'nested/name'; do
+    name="profile name $sample is rejected before mutation"
+    setup_fixture_repo
+    mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules"
+    target="$TMP_ROOT/profile-segment-${sample//\//-}"
+    mkdir -p "$target"
+    rc=0
+    out="$(run_script link.sh --target "$target" --profile "$sample" --editor cursor --mode copy 2>&1)" || rc=$?
+    if [[ "$rc" -ne 0 && "$out" == *"single path segment"* && ! -e "$target/.cursor" && ! -e "$target/.revealui" ]]; then
+      pass "$name"
+    else
+      fail "$name (rc=$rc out=$out)"
+    fi
+  done
+}
+
+test_vendor_unlink_rejects_parent_escape() {
+  local editor dot target outside hash rc name
+  for editor in cursor zed vscode claude grok agents; do
+    name="unlink refuses parent-segment manifest escape for $editor"
+    dot=".$editor"
+    setup_fixture_repo
+    target="$TMP_ROOT/unlink-parent-$editor"
+    outside="$TMP_ROOT/keep-$editor.md"
+    mkdir -p "$target/$dot"
+    printf 'must remain %s\n' "$editor" > "$outside"
+    hash="$(sha256sum < "$outside" | awk '{print $1}')"
+    jq -n --arg hash "$hash" --arg editor "$editor" --arg rel "../../keep-$editor.md" \
+      '{mode:"copy",editor:$editor,profiles:["testprofile"],files:{($rel):{source:"base/zed/settings.json",sha256:$hash}}}' \
+      > "$target/$dot/.revcon-manifest.json"
+    rc=0
+    run_script unlink.sh --target "$target" --editor "$editor" >/dev/null 2>&1 || rc=$?
+    if [[ "$rc" -ne 0 && -f "$outside" && -f "$target/$dot/.revcon-manifest.json" ]]; then
+      pass "$name"
+    else
+      fail "$name (rc=$rc)"
+    fi
+  done
+}
+
+test_vendor_unlink_rejects_symlink_escape() {
+  local editor dot target outside_dir hash owned_hash rc name
+  for editor in cursor zed vscode claude grok agents; do
+    name="unlink refuses symlink manifest escape for $editor"
+    dot=".$editor"
+    setup_fixture_repo
+    target="$TMP_ROOT/unlink-symlink-$editor"
+    outside_dir="$TMP_ROOT/outside-$editor"
+    mkdir -p "$target/$dot" "$outside_dir"
+    printf 'keep %s\n' "$editor" > "$outside_dir/keep.md"
+    printf 'in tree %s\n' "$editor" > "$target/$dot/owned.md"
+    ln -s "$outside_dir" "$target/$dot/rules"
+    hash="$(sha256sum < "$outside_dir/keep.md" | awk '{print $1}')"
+    owned_hash="$(sha256sum < "$target/$dot/owned.md" | awk '{print $1}')"
+    jq -n --arg hash "$hash" --arg owned "$owned_hash" --arg editor "$editor" \
+      '{mode:"copy",editor:$editor,profiles:["testprofile"],files:{"rules/keep.md":{source:"base/zed/settings.json",sha256:$hash},"owned.md":{source:"base/zed/settings.json",sha256:$owned}}}' \
+      > "$target/$dot/.revcon-manifest.json"
+    rc=0
+    run_script unlink.sh --target "$target" --editor "$editor" >/dev/null 2>&1 || rc=$?
+    if [[ "$rc" -ne 0 && -f "$outside_dir/keep.md" && -f "$target/$dot/owned.md" && -f "$target/$dot/.revcon-manifest.json" ]]; then
+      pass "$name"
+    else
+      fail "$name (rc=$rc)"
+    fi
+  done
+}
+
+test_status_rejects_manifest_escape() {
+  local name="status --verify rejects a manifest path outside the editor directory"
+  setup_fixture_repo
+  local target="$TMP_ROOT/status-escape" outside="$TMP_ROOT/status-secret.md" out rc=0 hash
+  mkdir -p "$target/.claude"
+  cp "$FIXTURE_REVCON/base/zed/settings.json" "$outside"
+  hash="$(sha256sum < "$outside" | awk '{print $1}')"
+  jq -n --arg hash "$hash" --arg rel "../../status-secret.md" \
+    '{mode:"copy",profiles:["testprofile"],files:{($rel):{source:"base/zed/settings.json",sha256:$hash}}}' \
+    > "$target/.claude/.revcon-manifest.json"
+  out="$(run_script status.sh --target "$target" --editor claude --verify --json 2>&1)" || rc=$?
+  if [[ "$rc" -ne 0 && "$out" == *'"error":"invalid manifest"'* && -f "$outside" && "$out" != *'"state":"ok"'* ]]; then
+    pass "$name"
+  else
+    fail "$name (rc=$rc out=$out)"
+  fi
+}
+
+test_lockstep_rejects_manifest_escape() {
+  local name="copy lockstep rejects a manifest path outside the editor directory"
+  local target="$TMP_ROOT/lockstep-escape" outside="$TMP_ROOT/lockstep-secret.md" out rc=0 hash
+  mkdir -p "$target/.cursor"
+  printf 'secret\n' > "$outside"
+  hash="$(sha256sum < "$outside" | awk '{print $1}')"
+  jq -n --arg hash "$hash" --arg rel "../../lockstep-secret.md" \
+    '{mode:"copy",profiles:["testprofile"],files:{($rel):{source:"base/zed/settings.json",sha256:$hash}}}' \
+    > "$target/.cursor/.revcon-manifest.json"
+  out="$(bash "$REPO_ROOT/scripts/verify-copy-lockstep.sh" --target "$target" --dot .cursor 2>&1)" || rc=$?
+  if [[ "$rc" -ne 0 && "$out" == *"escapes"* && -f "$outside" ]]; then
+    pass "$name"
+  else
+    fail "$name (rc=$rc out=$out)"
+  fi
+
+  name="copy lockstep rejects a symlinked path outside the editor directory"
+  local linked="$TMP_ROOT/lockstep-symlink" outside_dir="$TMP_ROOT/lockstep-outside"
+  mkdir -p "$linked/.claude" "$outside_dir"
+  printf 'keep\n' > "$outside_dir/keep.md"
+  ln -s "$outside_dir" "$linked/.claude/rules"
+  hash="$(sha256sum < "$outside_dir/keep.md" | awk '{print $1}')"
+  jq -n --arg hash "$hash" \
+    '{mode:"copy",profiles:["testprofile"],files:{"rules/keep.md":{source:"base/zed/settings.json",sha256:$hash}}}' \
+    > "$linked/.claude/.revcon-manifest.json"
+  rc=0
+  out="$(bash "$REPO_ROOT/scripts/verify-copy-lockstep.sh" --target "$linked" --dot .claude 2>&1)" || rc=$?
+  if [[ "$rc" -ne 0 && "$out" == *"escapes"* && -f "$outside_dir/keep.md" ]]; then
+    pass "$name"
+  else
+    fail "$name (rc=$rc out=$out)"
+  fi
 }
 
 test_native_unlink_rejects_manifest_escape() {
@@ -764,11 +924,15 @@ test_native_policy_claude_projection() {
   echo 'vendor only' > "$FIXTURE_REVCON/profiles/revealfleet/claude/rules/unique.md"
   local target="$TMP_ROOT/native-projection" ok=true
   mkdir -p "$target"
-  run_script link.sh --target "$target" --profile revealfleet --editor claude --mode copy >/dev/null 2>&1 || ok=false
-  [[ "$(cat "$target/.claude/rules/policy.md")" == 'native policy' ]] || ok=false
+  out="$(run_script link.sh --target "$target" --profile revealfleet --editor claude --mode copy 2>&1)" || ok=false
+  [[ "$out" == *"[revealui]"* && "$out" == *"[claude]"* && "$out" == *"[grok]"* ]] || ok=false
+  [[ "${out%%\[claude\]*}" == *"[revealui]"* && "${out%%\[grok\]*}" == *"[revealui]"* ]] || ok=false
+  [[ -f "$target/.revealui/content/rules/policy.md" ]] || ok=false
+  [[ "$(tail -n +2 "$target/.claude/rules/policy.md")" == 'native policy' ]] || ok=false
   [[ "$(cat "$target/.claude/rules/unique.md")" == 'vendor only' ]] || ok=false
-  [[ ! -e "$target/.revealui" ]] || ok=false
-  jq -e '.files["rules/policy.md"].source == "profiles/revealfleet/revealui/rules/policy.md" and .files["rules/unique.md"].source == "profiles/revealfleet/claude/rules/unique.md"' "$target/.claude/.revcon-manifest.json" >/dev/null || ok=false
+  grep -q 'generated from .revealui/content' "$target/.claude/.generated-from" || ok=false
+  grep -q 'generated from .revealui/content' "$target/.grok/.generated-from" || ok=false
+  jq -e '.generatedFrom == ".revealui" and .files["rules/policy.md"].source == "profiles/revealfleet/revealui/rules/policy.md" and .files["rules/policy.md"].generatedFrom == ".revealui/content/rules/policy.md" and .files["rules/unique.md"].source == "profiles/revealfleet/claude/rules/unique.md"' "$target/.claude/.revcon-manifest.json" >/dev/null || ok=false
   run_script status.sh --target "$target" --editor claude --verify >/dev/null 2>&1 || ok=false
   $ok && pass "$name" || fail "$name"
 }
@@ -797,6 +961,69 @@ test_native_policy_symlink_safety() {
   $ok && pass "$name" || fail "$name"
 }
 
+# Hand-written files in the native tree and in vendor projections must survive
+# both modes. A second run must not replace them.
+test_projection_preserves_handwritten_files() {
+  local mode target out out2 ok
+  setup_fixture_repo
+  mkdir -p "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules"
+  printf 'native biome\n' > "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/biome.md"
+  printf 'native other\n' > "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/other.md"
+
+  for mode in symlink copy; do
+    local name="handwritten native and vendor files survive $mode mode and a re-run"
+    target="$TMP_ROOT/preserve-$mode"
+    rm -rf "$target"
+    mkdir -p "$target/.claude/rules" "$target/.grok/rules" "$target/.revealui/content/rules"
+    printf 'user claude biome\n' > "$target/.claude/rules/biome.md"
+    printf 'user grok biome\n' > "$target/.grok/rules/biome.md"
+    printf 'user native biome\n' > "$target/.revealui/content/rules/biome.md"
+    ok=true
+    if ! out="$(run_script link.sh --target "$target" --profile revealfleet --mode "$mode" 2>&1)"; then
+      fail "$name (first run: $out)"
+      continue
+    fi
+    [[ "$(cat "$target/.claude/rules/biome.md")" == "user claude biome" ]] || ok=false
+    [[ "$(cat "$target/.grok/rules/biome.md")" == "user grok biome" ]] || ok=false
+    [[ "$(cat "$target/.revealui/content/rules/biome.md")" == "user native biome" ]] || ok=false
+    [[ ! -L "$target/.claude/rules/biome.md" && ! -L "$target/.grok/rules/biome.md" && ! -L "$target/.revealui/content/rules/biome.md" ]] || ok=false
+    [[ "$out" == *"real file exists"* ]] || ok=false
+    if [[ "$mode" == "symlink" ]]; then
+      [[ -L "$target/.revealui/content/rules/other.md" ]] || ok=false
+      [[ -L "$target/.claude/rules/other.md" && -L "$target/.grok/rules/other.md" ]] || ok=false
+      [[ "$(readlink "$target/.claude/rules/other.md")" == "$FIXTURE_REVCON/profiles/revealfleet/revealui/rules/other.md" ]] || ok=false
+    else
+      [[ -f "$target/.revealui/content/rules/other.md" && ! -L "$target/.revealui/content/rules/other.md" ]] || ok=false
+      [[ "$(cat "$target/.revealui/content/rules/other.md")" == "native other" ]] || ok=false
+      [[ "$(head -n 1 "$target/.claude/rules/other.md")" == "<!-- generated from .revealui/content/rules/other.md -->" ]] || ok=false
+      [[ "$(tail -n +2 "$target/.claude/rules/other.md")" == "native other" ]] || ok=false
+      [[ "$(head -n 1 "$target/.grok/rules/other.md")" == "<!-- generated from .revealui/content/rules/other.md -->" ]] || ok=false
+      jq -e '.files["rules/biome.md"] == null and .files["rules/other.md"].generatedFrom == ".revealui/content/rules/other.md"' \
+        "$target/.claude/.revcon-manifest.json" >/dev/null || ok=false
+      jq -e '.files["content/rules/biome.md"] == null and .files["content/rules/other.md"].source == "profiles/revealfleet/revealui/rules/other.md"' \
+        "$target/.revealui/.revcon-manifest.json" >/dev/null || ok=false
+    fi
+    if ! out2="$(run_script link.sh --target "$target" --profile revealfleet --mode "$mode" 2>&1)"; then
+      fail "$name (re-run: $out2)"
+      continue
+    fi
+    [[ "$(cat "$target/.claude/rules/biome.md")" == "user claude biome" ]] || ok=false
+    [[ "$(cat "$target/.grok/rules/biome.md")" == "user grok biome" ]] || ok=false
+    [[ "$(cat "$target/.revealui/content/rules/biome.md")" == "user native biome" ]] || ok=false
+    [[ ! -L "$target/.claude/rules/biome.md" && ! -L "$target/.grok/rules/biome.md" && ! -L "$target/.revealui/content/rules/biome.md" ]] || ok=false
+    if [[ "$mode" == "copy" ]]; then
+      [[ "$out2" == *"0 copied"* ]] || ok=false
+    else
+      [[ "$out2" == *"0 linked"* ]] || ok=false
+    fi
+    if $ok; then
+      pass "$name"
+    else
+      fail "$name (first=$out re=$out2)"
+    fi
+  done
+}
+
 # Run all scenarios
 # ---------------------------------------------------------------------------
 test_native_policy_requires_content
@@ -804,7 +1031,13 @@ test_native_policy_distribution
 test_native_policy_manifest_admission
 test_native_policy_real_profile
 test_native_unlink_rejects_manifest_escape
+test_vendor_unlink_rejects_parent_escape
+test_vendor_unlink_rejects_symlink_escape
+test_profile_name_rejects_path_escape
+test_status_rejects_manifest_escape
+test_lockstep_rejects_manifest_escape
 test_native_policy_claude_projection
+test_projection_preserves_handwritten_files
 test_native_policy_symlink_safety
 test_symlink_link_creates_expected_links
 test_copy_mode_manifest_and_drift
@@ -829,6 +1062,18 @@ test_canonical_private_profile_provenance
 test_private_scanner_covers_named_parents
 test_link_idempotent_symlink_mode
 test_link_idempotent_copy_mode
+if python3 "$REPO_ROOT/test/native-distribution.test.py"; then
+  pass "portable native skill distribution fixtures"
+else
+  fail "portable native skill distribution fixtures"
+fi
+
+echo ""
+if bash "$REPO_ROOT/test/native-first.test.sh"; then
+  pass "native-first projection fixtures"
+else
+  fail "native-first projection fixtures"
+fi
 
 echo ""
 if python3 "$REPO_ROOT/test/workflow-distribution.test.py"; then

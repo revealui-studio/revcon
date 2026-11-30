@@ -18,7 +18,7 @@
 harnesses/generators/claude-code/.claude/skills/revealui-safety/SKILL.md    lts-drive
 harnesses/skills/oss/revealui-safety.md                                     lts-drive
 profiles/revealui/agents/skills/revealui-safety/SKILL.md                    lts-drive
-profiles/revealui/claude/skills/revealui-safety/SKILL.md                    lts-drive
+profiles/revealui/revealui/skills/revealui-safety/SKILL.md                  lts-drive
 
 
 # By-design: the anti-regression CI job must name the /mnt/c/Users literal in
@@ -47,6 +47,6 @@ profiles/revealui/claude/skills/revealui-safety/SKILL.md                    lts-
 # Consumer-facing profiles under profiles/revealui/ use a placeholder instead.
 profiles/revealfleet/claude/rules/git.md   lit-username
 
-# Synthetic negative input proves the removed profile is rejected.
-# This fixture defines no supported alias or operating path.
-test/run-tests.sh                      banned-fleet-parent,private-jv-repo
+# Behavioral tests may mention private coordination paths as negative
+# fixtures. They do not cite a retired fleet parent spelling.
+test/run-tests.sh                      private-jv-repo

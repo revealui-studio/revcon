@@ -1,4 +1,4 @@
-# Disposition Actions — Propose, Don't Dispose
+# Disposition Actions: Propose, Don't Dispose
 
 Agent work is **proposal-shaped by default**. A proposal produces an artifact
 someone else can act on; a disposition consummates an outcome. Proposals never

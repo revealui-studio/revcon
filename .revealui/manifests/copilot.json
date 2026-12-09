@@ -1,0 +1,29 @@
+{
+  "files": {
+    ".github/copilot-instructions.md": {
+      "header": true,
+      "sha256": "8ac79846c21f25d61e9a9c2584709761236994d452e9e85bd50664e7aef984f5",
+      "source": ".revealui/content/rules",
+      "sourceSha256": "6cb337ca1f3a08676284d0095a8f6a785d2763aabec84b781afcc0de5cfa07b6",
+      "sources": {
+        ".revealui/content/rules/code-over-docs.md": "092c970e6638e76ca6a14f8fb0f25ca70eb76fa3da95e34fcdb0f6cd18c59561",
+        ".revealui/content/rules/control-layer.md": "289388f1038de4f372f5eeea5a61ee583fbea93042d01801b6c90b01d878c9f9",
+        ".revealui/content/rules/disposition-actions.md": "fcc821823cdf4aa084c6ebb5ee4f0812d2a8b45730c1ebeabcc0115dc3d1cae1",
+        ".revealui/content/rules/durable-solutions.md": "437cf4f9e90eec54024165d9e42e909e9fe6066d2a5f0c045aeebb98d1628300",
+        ".revealui/content/rules/exhaustive.md": "53779eb567f634c7108e5fc12ea2d2fcbd4c3b1eeaef8bf48ba3d67b202b21a8",
+        ".revealui/content/rules/extend-before-create.md": "718b1ff21ed70274c4732bea293e8c037d91048569980e14122a1733115cc866",
+        ".revealui/content/rules/git.md": "0c13315e5fdfa3a7f2cebcc877b9c5e4a09a4a6d878199b770137b45f97d0aec",
+        ".revealui/content/rules/model-allocation.md": "3261e9523cd4f8750b5ae1f58676902afbeb12f50b602123de4f4810c6436a92",
+        ".revealui/content/rules/no-em-dashes.md": "18b1cfe5218fd816837c13a2e6cd08786befad19a292f1fa85874a3ad0b5f22e",
+        ".revealui/content/rules/opensrc.md": "798563c4502d88c66160355e672f36574c2a6600e91260f6c2e401cc75443e42",
+        ".revealui/content/rules/planning.md": "ec19dd4ded03644786f6785c731a4c8ea31cd067ef6b978ff5e78469449e7eef",
+        ".revealui/content/rules/secrets.md": "206892f0f57a2dc7dc186d5d6a63f2ebd100a9c0696df3a95f4a055a60b656be",
+        ".revealui/content/rules/temp-scripts.md": "561ecb48bb3bbe11ddf242bdd2ef59188b1419d5ccf569490eb819c72bc90244",
+        ".revealui/content/rules/token-economy.md": "054c8d359624085932ee978b039cc68dccbb5344de051c56d6392e36b3e83646"
+      }
+    }
+  },
+  "generator": "revealui-sync",
+  "generatorVersion": "1",
+  "vendor": "copilot"
+}

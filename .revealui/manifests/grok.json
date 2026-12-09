@@ -1,0 +1,91 @@
+{
+  "files": {
+    ".grok/rules/code-over-docs.md": {
+      "header": true,
+      "sha256": "3239c122b562b1fab35c030bdbeb80080a655b5ff5e9aeeeb6511e9e48086197",
+      "source": ".revealui/content/rules/code-over-docs.md",
+      "sourceSha256": "092c970e6638e76ca6a14f8fb0f25ca70eb76fa3da95e34fcdb0f6cd18c59561"
+    },
+    ".grok/rules/control-layer.md": {
+      "header": true,
+      "sha256": "bd1976517180470479600a793f86a6bb8ce313d1da9f99aefe6203470ecdb802",
+      "source": ".revealui/content/rules/control-layer.md",
+      "sourceSha256": "289388f1038de4f372f5eeea5a61ee583fbea93042d01801b6c90b01d878c9f9"
+    },
+    ".grok/rules/disposition-actions.md": {
+      "header": true,
+      "sha256": "c2c805639a37a5c01487c45d5ef60116414efd114b48163cb94da06c5a2ddedc",
+      "source": ".revealui/content/rules/disposition-actions.md",
+      "sourceSha256": "fcc821823cdf4aa084c6ebb5ee4f0812d2a8b45730c1ebeabcc0115dc3d1cae1"
+    },
+    ".grok/rules/durable-solutions.md": {
+      "header": true,
+      "sha256": "82715ce652074ece822f76f804ee2fe202097cbfd3c8ae6faa56e2a059018f28",
+      "source": ".revealui/content/rules/durable-solutions.md",
+      "sourceSha256": "437cf4f9e90eec54024165d9e42e909e9fe6066d2a5f0c045aeebb98d1628300"
+    },
+    ".grok/rules/exhaustive.md": {
+      "header": true,
+      "sha256": "6645f9df15738da904b722d726624df2a253ccd1dad25ae2f38f0c53865558ae",
+      "source": ".revealui/content/rules/exhaustive.md",
+      "sourceSha256": "53779eb567f634c7108e5fc12ea2d2fcbd4c3b1eeaef8bf48ba3d67b202b21a8"
+    },
+    ".grok/rules/extend-before-create.md": {
+      "header": true,
+      "sha256": "5a3273cf088772d6845304a162e1675d1e7a48b7352f2ae46ad0e852dbeab865",
+      "source": ".revealui/content/rules/extend-before-create.md",
+      "sourceSha256": "718b1ff21ed70274c4732bea293e8c037d91048569980e14122a1733115cc866"
+    },
+    ".grok/rules/git.md": {
+      "header": true,
+      "sha256": "e9f9c6a4a25078e43633bad6915457c651916c6bdec703c6d6ffdc52b054ace6",
+      "source": ".revealui/content/rules/git.md",
+      "sourceSha256": "0c13315e5fdfa3a7f2cebcc877b9c5e4a09a4a6d878199b770137b45f97d0aec"
+    },
+    ".grok/rules/model-allocation.md": {
+      "header": true,
+      "sha256": "3c6d41174b7c1942e2eb50fe3f7b0c3f7c758011331118f20e6e1e7b4e63c48d",
+      "source": ".revealui/content/rules/model-allocation.md",
+      "sourceSha256": "3261e9523cd4f8750b5ae1f58676902afbeb12f50b602123de4f4810c6436a92"
+    },
+    ".grok/rules/no-em-dashes.md": {
+      "header": true,
+      "sha256": "214391d783374395ff187d5f4e2f31c83665d8c358ba9bca1bf7293e923f9eef",
+      "source": ".revealui/content/rules/no-em-dashes.md",
+      "sourceSha256": "18b1cfe5218fd816837c13a2e6cd08786befad19a292f1fa85874a3ad0b5f22e"
+    },
+    ".grok/rules/opensrc.md": {
+      "header": true,
+      "sha256": "e06866a8808134eed0c167be88f8f6e409ea457af9e9efa8d2a7782287fbceb6",
+      "source": ".revealui/content/rules/opensrc.md",
+      "sourceSha256": "798563c4502d88c66160355e672f36574c2a6600e91260f6c2e401cc75443e42"
+    },
+    ".grok/rules/planning.md": {
+      "header": true,
+      "sha256": "9d6dd33612d6c72ea69ce90ca15f61709453fbdcd3ec8f06c1f2a9d25405d73c",
+      "source": ".revealui/content/rules/planning.md",
+      "sourceSha256": "ec19dd4ded03644786f6785c731a4c8ea31cd067ef6b978ff5e78469449e7eef"
+    },
+    ".grok/rules/secrets.md": {
+      "header": true,
+      "sha256": "5b836c256875b47129f4ce3343007835334c9b7e2b18c732d3dbaa9332562a88",
+      "source": ".revealui/content/rules/secrets.md",
+      "sourceSha256": "206892f0f57a2dc7dc186d5d6a63f2ebd100a9c0696df3a95f4a055a60b656be"
+    },
+    ".grok/rules/temp-scripts.md": {
+      "header": true,
+      "sha256": "8b62be83a9c93a32f28904640c06d8a019286b8cbc5437e46a46ba1ee802369d",
+      "source": ".revealui/content/rules/temp-scripts.md",
+      "sourceSha256": "561ecb48bb3bbe11ddf242bdd2ef59188b1419d5ccf569490eb819c72bc90244"
+    },
+    ".grok/rules/token-economy.md": {
+      "header": true,
+      "sha256": "5629e2923926d93e9b70e96b3bc962fa7b0b9249efed9b3b570f660493253fd3",
+      "source": ".revealui/content/rules/token-economy.md",
+      "sourceSha256": "054c8d359624085932ee978b039cc68dccbb5344de051c56d6392e36b3e83646"
+    }
+  },
+  "generator": "revealui-sync",
+  "generatorVersion": "1",
+  "vendor": "grok"
+}

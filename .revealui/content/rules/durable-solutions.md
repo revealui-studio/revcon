@@ -114,4 +114,4 @@ do not turn historical names into active aliases or repeat them in new output.
 
 - Sibling: extend-before-create, quality-over-speed, code-over-docs, adapter-only,
   disposition-actions
-- GAP-405 — registry + adapter cutover; no dual Claude/Grok mirrors
+- GAP-405: registry + adapter cutover; no dual Claude/Grok mirrors

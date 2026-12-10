@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: RevealUIStudio/revealui
-          ref: 5a66df8c65a65d65f228ad28d6b3c8c69ed2c526 # test 2026-11-30
+          ref: fc0107ee8cc5d827e8efdaf710ce1484b6aebf12 # test 2026-12-09
           path: revealui
           persist-credentials: false
 

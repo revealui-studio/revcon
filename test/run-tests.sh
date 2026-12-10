@@ -1082,6 +1082,13 @@ else
   fail "shared workflow distribution fixtures"
 fi
 
+echo ""
+if bash "$REPO_ROOT/test/vendor-sync.test.sh"; then
+  pass "revealui-sync and vendor-dot guard fixtures"
+else
+  fail "revealui-sync and vendor-dot guard fixtures"
+fi
+
 echo "== $PASS_COUNT passed, $FAIL_COUNT failed =="
 
 if [[ "$FAIL_COUNT" -gt 0 ]]; then

@@ -15,7 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Native .revealui/content is the reference. Vendor dirs are projections.
+  # Native .revealui/content is the reference. Vendor outputs are generated
+  # from .revealui by scripts/revealui_sync.py and checked by the
+  # vendor-dot-guard job below.
   copy-lockstep:
     name: Copy lockstep
     runs-on: ubuntu-latest
@@ -23,11 +25,34 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - name: Verify native copy and vendor projections
+      - name: Verify native copy
         run: |
           bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .revealui
-          bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .claude
-          bash scripts/verify-copy-lockstep.sh --target "$GITHUB_WORKSPACE" --dot .grok
+
+  # .revealui is the only hand-written agent config. Fails on a vendor path
+  # that is not generated, a manifest, sha or header mismatch, drift against
+  # a fresh regeneration, and (on pull requests) a vendor change with no
+  # .revealui change. See docs/vendor-dot-guard.md.
+  vendor-dot-guard:
+    name: Vendor dot guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Guard fixtures
+        run: bash test/vendor-sync.test.sh
+      - name: Guard this repository
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${BASE_SHA:-}" ]]; then
+            bash scripts/vendor-dot-guard.sh --target "$GITHUB_WORKSPACE" --base "$BASE_SHA"
+          else
+            bash scripts/vendor-dot-guard.sh --target "$GITHUB_WORKSPACE"
+          fi
 
   parse-shell:
     name: bash -n (all .sh)

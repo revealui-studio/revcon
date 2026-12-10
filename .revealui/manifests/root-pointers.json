@@ -1,0 +1,19 @@
+{
+  "files": {
+    "AGENTS.md": {
+      "header": true,
+      "sha256": "ac951c339ef2d6752276e7bcbee8645773053c39ccf9b3572e960e78833719af",
+      "source": ".revealui/README.md",
+      "sourceSha256": "b9065f8910aa793b2d8eb7aed10e654be3d7d7452fc4cd0d03f3960613dbb0d8"
+    },
+    "CLAUDE.md": {
+      "header": true,
+      "sha256": "ac951c339ef2d6752276e7bcbee8645773053c39ccf9b3572e960e78833719af",
+      "source": ".revealui/README.md",
+      "sourceSha256": "b9065f8910aa793b2d8eb7aed10e654be3d7d7452fc4cd0d03f3960613dbb0d8"
+    }
+  },
+  "generator": "revealui-sync",
+  "generatorVersion": "1",
+  "vendor": "root-pointers"
+}

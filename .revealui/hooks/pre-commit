@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Opt-in pre-commit hook (install with revcon scripts/install-vendor-dot-hook.sh).
+# Runs the vendor-dot guard against the staged change. A failure blocks the
+# commit: fix the source in .revealui/ and run the sync. Never use
+# --no-verify to get past it.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+guard=""
+for cand in "$root/scripts/vendor-dot-guard.sh" \
+            "${REVCON_ROOT:-}/scripts/vendor-dot-guard.sh" \
+            "${REVEALFLEET_ROOT:-$HOME/revealfleet}/revcon/scripts/vendor-dot-guard.sh"; do
+  if [[ -n "$cand" && -f "$cand" && "$cand" != "/scripts/vendor-dot-guard.sh" ]]; then
+    guard="$cand"
+    break
+  fi
+done
+if [[ -z "$guard" ]]; then
+  echo "vendor-dot pre-commit: guard not found. Set REVCON_ROOT to a revcon checkout." >&2
+  exit 1
+fi
+exec bash "$guard" --target "$root" --staged

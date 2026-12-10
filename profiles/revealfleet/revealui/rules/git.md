@@ -7,7 +7,7 @@
 - Description in imperative mood, lowercase, no period
 - Keep subject line under 72 characters
 
-## GitHub CLI (`gh`) — repo pin form
+## GitHub CLI (`gh`): repo pin form
 
 Prefer short `-R owner/repo` over long `--repo`. Always pin the repo so the
 command works from any cwd. Prefer unquoted labels when the label has no spaces.

@@ -10,11 +10,11 @@
       "source": "profiles/revealfleet/revealui/rules/control-layer.md"
     },
     "content/rules/disposition-actions.md": {
-      "sha256": "03dae67507df1fd40e67122b4d698b6d7124f8a96688a109c86497f1d59e5dc2",
+      "sha256": "fcc821823cdf4aa084c6ebb5ee4f0812d2a8b45730c1ebeabcc0115dc3d1cae1",
       "source": "profiles/revealfleet/revealui/rules/disposition-actions.md"
     },
     "content/rules/durable-solutions.md": {
-      "sha256": "94d6c766af19922af9b9021ca5656d782b1817481533aaaef80f2bea5e9cd4fa",
+      "sha256": "437cf4f9e90eec54024165d9e42e909e9fe6066d2a5f0c045aeebb98d1628300",
       "source": "profiles/revealfleet/revealui/rules/durable-solutions.md"
     },
     "content/rules/exhaustive.md": {
@@ -22,15 +22,15 @@
       "source": "profiles/revealfleet/revealui/rules/exhaustive.md"
     },
     "content/rules/extend-before-create.md": {
-      "sha256": "eda319933321d2d69db659dfd6d441640d25d69b8c51b2ae026ca0974e0f430c",
+      "sha256": "718b1ff21ed70274c4732bea293e8c037d91048569980e14122a1733115cc866",
       "source": "profiles/revealfleet/revealui/rules/extend-before-create.md"
     },
     "content/rules/git.md": {
-      "sha256": "bf3d6232dab80b2858e1416af3f2843809bbbefbf812e9ab01e94983a5369776",
+      "sha256": "0c13315e5fdfa3a7f2cebcc877b9c5e4a09a4a6d878199b770137b45f97d0aec",
       "source": "profiles/revealfleet/revealui/rules/git.md"
     },
     "content/rules/model-allocation.md": {
-      "sha256": "d71bb65d9315523e29b927ae47c7a3e9e35e763c7c30602d04c3043f92413c9b",
+      "sha256": "3261e9523cd4f8750b5ae1f58676902afbeb12f50b602123de4f4810c6436a92",
       "source": "profiles/revealfleet/revealui/rules/model-allocation.md"
     },
     "content/rules/no-em-dashes.md": {
@@ -38,15 +38,15 @@
       "source": "profiles/revealfleet/revealui/rules/no-em-dashes.md"
     },
     "content/rules/opensrc.md": {
-      "sha256": "bdb095fac109fbb5616dde222e0cfbc3e1d52ebf616609f3e865717773a2fb73",
+      "sha256": "798563c4502d88c66160355e672f36574c2a6600e91260f6c2e401cc75443e42",
       "source": "profiles/revealfleet/revealui/rules/opensrc.md"
     },
     "content/rules/planning.md": {
-      "sha256": "315062ea332839617615e4c5fda5e1d50fde69090e55af6895ed343e18027e7d",
+      "sha256": "ec19dd4ded03644786f6785c731a4c8ea31cd067ef6b978ff5e78469449e7eef",
       "source": "profiles/revealfleet/revealui/rules/planning.md"
     },
     "content/rules/secrets.md": {
-      "sha256": "79d09010deb767f582cbd0a28f12d6bf3a36cc44e2f4260a7fbaddd709318d68",
+      "sha256": "206892f0f57a2dc7dc186d5d6a63f2ebd100a9c0696df3a95f4a055a60b656be",
       "source": "profiles/revealfleet/revealui/rules/secrets.md"
     },
     "content/rules/temp-scripts.md": {
@@ -54,7 +54,7 @@
       "source": "profiles/revealfleet/revealui/rules/temp-scripts.md"
     },
     "content/rules/token-economy.md": {
-      "sha256": "5746f5fa868589c21cf232b39302bd9cd995199d8d575bfded3ea174d23c6c46",
+      "sha256": "054c8d359624085932ee978b039cc68dccbb5344de051c56d6392e36b3e83646",
       "source": "profiles/revealfleet/revealui/rules/token-economy.md"
     }
   },

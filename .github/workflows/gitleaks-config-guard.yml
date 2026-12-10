@@ -1,0 +1,258 @@
+name: revcon signed config guard
+
+# Signed-approval guard for gitleaks, CI and workflow config (Security design A-prime).
+# Runs on pull_request_target, so the workflow and this script always come
+# from the BASE branch; a pull request cannot edit the guard that judges it.
+# It checks out BASE only, fetches the PR head commit as data, and reads it
+# with git diff, git show and git rev-parse. It never checks out, sources or
+# executes anything from the PR head. The only interpreter is python3 reading
+# fetched workflow blobs as YAML data (strict safe loader). See
+# .revealui/security/README.md.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches: [test, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revcon-signed-config-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  revcon-signed-config-guard:
+    name: revcon signed config guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out BASE only (trusted code)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify owner signatures on guarded config
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nocasematch
+          REPO_SLUG="revealui-studio/revcon"
+          NS="revcon-guarded-config"
+          PRINCIPAL="revcon-owner"
+          SIGNERS_PATH=".revealui/security/allowed_signers"
+          APPROVALS_DIR=".revealui/security/approvals"
+          GUARD_PATH=".github/workflows/gitleaks-config-guard.yml"
+          EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+          SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          TMPD=$(mktemp -d)
+          trap 'rm -rf "$TMPD"' EXIT
+          fail=0
+          die() { echo "::error title=revcon-signed-config-guard::$1"; exit 1; }
+          err() { echo "::error title=revcon-signed-config-guard::$1"; fail=1; }
+          row() { printf '| %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" >> "$SUMMARY"; }
+          safe_path() { [[ "$1" =~ ^[A-Za-z0-9._/@+-]+$ ]] && [[ "$1" != *..* ]]; }
+          is_guarded() {
+            local p="$1" b="${1##*/}"
+            case "$b" in
+              .gitleaks*.toml|.gitleaksignore) return 0 ;;
+            esac
+            case "$p" in
+              .github/workflows/*|.github/actions/*|.revealui/security/allowed_signers) return 0 ;;
+            esac
+            return 1
+          }
+          slug_of() { local s="${1//\//__}"; printf '%s' "${s#.}"; }
+          # The PR head is fetched with the base-scoped token (contents: read) passed only
+          # through env on this one command, then anonymously, then fail closed.
+          fetch_pr_head() {
+            if [ -n "${GH_TOKEN:-}" ] && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" git fetch --no-tags --quiet origin "$PR_REF" 2>/dev/null; then
+              return 0
+            fi
+            git fetch --no-tags --quiet origin "$PR_REF" 2>/dev/null
+          }
+
+          # 1. Inputs come through env: two SHAs and a PR number (digits only).
+          [[ "${BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "BASE_SHA is missing or not a 40-hex sha. Failing closed."
+          [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "HEAD_SHA is missing or not a 40-hex sha. Failing closed."
+          [[ "${PR_NUMBER:-}" =~ ^[0-9]{1,9}$ ]] || die "PR_NUMBER is missing or not digits only. Failing closed."
+          command -v ssh-keygen >/dev/null || die "ssh-keygen is not available. Failing closed."
+          command -v python3 >/dev/null || die "python3 is not available. Failing closed."
+          git rev-parse -q --verify "${BASE_SHA}^{commit}" > /dev/null || die "BASE commit is not in the checkout. Failing closed."
+
+          # 2. Fetch the PR head as data only (no checkout).
+          PR_REF="+refs/pull/${PR_NUMBER}/head:refs/remotes/guard/pr-head"
+          fetch_pr_head || die "Could not fetch refs/pull/${PR_NUMBER}/head. Failing closed."
+          git rev-parse -q --verify "${HEAD_SHA}^{commit}" > /dev/null || die "PR head commit is not available after fetch. Failing closed."
+
+          # 3. Signer file comes from BASE only.
+          if ! git show --no-textconv "${BASE_SHA}:${SIGNERS_PATH}" > "$TMPD/allowed_signers" 2>/dev/null; then
+            die "BASE has no ${SIGNERS_PATH}. Failing closed: no owner key to verify against."
+          fi
+          [ -s "$TMPD/allowed_signers" ] || die "BASE ${SIGNERS_PATH} is empty. Failing closed."
+          SIGNERS_SHA=$(sha256sum "$TMPD/allowed_signers" | cut -c1-64)
+          echo "signers: BASE ${SIGNERS_PATH} sha256 ${SIGNERS_SHA}"
+
+          MB=$(git merge-base "$BASE_SHA" "$HEAD_SHA") || die "No merge base between BASE and the PR head. Failing closed."
+          git diff --name-only --no-renames -z "$MB" "$HEAD_SHA" > "$TMPD/changed" || die "git diff failed. Failing closed."
+
+          {
+            echo "### revcon signed config guard"
+            echo
+            echo "BASE \`${BASE_SHA}\`, head \`${HEAD_SHA}\`, merge base \`${MB}\`. Signers read from BASE \`${SIGNERS_PATH}\` (sha256 \`${SIGNERS_SHA}\`)."
+            echo
+          } >> "$SUMMARY"
+
+          # 4. Name collision scan: every workflow blob at the PR head is read as data and
+          #    parsed as YAML. Red when any file other than the guard workflow defines a job
+          #    id or job name equal to this check, a job name that is an expression, or
+          #    anything that does not parse (duplicate keys included).
+          mkdir -p "$TMPD/wf"
+          git --literal-pathspecs diff --raw --no-abbrev --no-renames --no-textconv --no-ext-diff -z "$EMPTY_TREE" "$HEAD_SHA" -- .github/workflows > "$TMPD/wfraw" || die "git diff failed. Failing closed."
+          : > "$TMPD/wf.idx"
+          n=0
+          while IFS= read -r -d '' meta && IFS= read -r -d '' wp; do
+            read -r _ mode2 _ _ _ <<< "$meta"
+            case "$wp" in *.yml|*.yaml) ;; *) continue ;; esac
+            if [ "$wp" = "$GUARD_PATH" ]; then continue; fi
+            if [ "$mode2" != 100644 ] && [ "$mode2" != 100755 ]; then
+              err "A workflow path is not a regular file at the PR head (mode ${mode2}). It cannot be approved."
+              continue
+            fi
+            n=$((n+1))
+            if ! git show --no-textconv "${HEAD_SHA}:${wp}" > "$TMPD/wf/${n}.yml" 2>/dev/null; then
+              err "A workflow blob could not be read at the PR head. Failing closed."
+              continue
+            fi
+            printf '%s\t%s\n' "$n" "$wp" >> "$TMPD/wf.idx"
+          done < "$TMPD/wfraw"
+          scan_rc=0
+          python3 - "$TMPD/wf" > "$TMPD/scan.out" 2> "$TMPD/scan.err" <<'PY' || scan_rc=$?
+          import os, sys, yaml
+          IDS = {"revcon-signed-config-guard"}
+          NAMES = {"revcon signed config guard"}
+          class StrictLoader(yaml.SafeLoader):
+              pass
+          def construct_unique(loader, node, deep=False):
+              seen = set()
+              for key_node, _ in node.value:
+                  key = loader.construct_object(key_node, deep=True)
+                  if key in seen:
+                      raise ValueError("duplicate key")
+                  seen.add(key)
+              return yaml.SafeLoader.construct_mapping(loader, node, deep)
+          StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_unique)
+          d = sys.argv[1]
+          bad = 0
+          for fn in sorted(os.listdir(d), key=lambda s: int(s.split(".")[0])):
+              idx = fn.split(".")[0]
+              try:
+                  with open(os.path.join(d, fn), encoding="utf-8") as fh:
+                      doc = yaml.load(fh.read(), Loader=StrictLoader)
+              except Exception:
+                  print(idx + "\tparse")
+                  bad = 1
+                  continue
+              jobs = doc.get("jobs") if isinstance(doc, dict) else None
+              if not isinstance(jobs, dict):
+                  print(idx + "\tshape")
+                  bad = 1
+                  continue
+              for jid, job in jobs.items():
+                  if str(jid).strip().casefold() in IDS:
+                      print(idx + "\tjob-id")
+                      bad = 1
+                  if isinstance(job, dict) and job.get("name") is not None:
+                      nm = str(job["name"]).strip().casefold()
+                      if nm in NAMES:
+                          print(idx + "\tjob-name")
+                          bad = 1
+                      elif ("$" + "{{") in nm:
+                          print(idx + "\texpression-name")
+                          bad = 1
+          sys.exit(bad)
+          PY
+          scan_found=0
+          while IFS=$'\t' read -r si kind; do
+            [ -n "$si" ] || continue
+            scan_found=1
+            sp=$(awk -F'\t' -v i="$si" '$1 == i {print $2}' "$TMPD/wf.idx")
+            safe_path "$sp" || sp="(path with unsupported characters)"
+            case "$kind" in
+              job-id|job-name) err "${sp} defines a job ${kind#job-} equal to this check (revcon signed config guard). A workflow other than the guard cannot reuse that name, even when signed." ;;
+              expression-name) err "${sp} has a job name built from an expression. It could spell this check's name, so it is red." ;;
+              *) err "${sp} could not be parsed as a workflow (${kind}). Failing closed." ;;
+            esac
+          done < "$TMPD/scan.out"
+          if [ "$scan_rc" != 0 ] && [ "$scan_found" = 0 ]; then
+            err "The workflow scan failed to run. Failing closed."
+          fi
+
+          # 5. Collect guarded paths (fixed list, plus any file with an added gitleaks:allow line).
+          : > "$TMPD/guarded"
+          while IFS= read -r -d '' p; do
+            reason=""
+            if is_guarded "$p"; then
+              reason="guarded path"
+            else
+              git --literal-pathspecs diff -U0 --no-color --no-ext-diff --no-textconv --output-indicator-new='>' \
+                "$MB" "$HEAD_SHA" -- "$p" > "$TMPD/filediff" || die "git diff failed. Failing closed."
+              if grep -i -e '^>.*gitleaks:allow' "$TMPD/filediff" > /dev/null; then
+                reason="added gitleaks:allow"
+              fi
+            fi
+            [ -n "$reason" ] || continue
+            if ! safe_path "$p"; then
+              err "A guarded change touches a path with unsupported characters. Rename it; it cannot be approved."
+              continue
+            fi
+            printf '%s\t%s\n' "$p" "$reason" >> "$TMPD/guarded"
+          done < "$TMPD/changed"
+
+          if [ ! -s "$TMPD/guarded" ] && [ "$fail" = 0 ]; then
+            echo "ok: no guarded config changed in this pull request"
+            echo "ok: no guarded config changed in this pull request (workflow name scan clean)" >> "$SUMMARY"
+            exit 0
+          fi
+
+          echo "| path | blob | approval | result |" >> "$SUMMARY"
+          echo "|---|---|---|---|" >> "$SUMMARY"
+
+          # 6. Each guarded path needs an owner signature over its exact head content.
+          while IFS=$'\t' read -r p reason; do
+            if ! obj=$(git rev-parse -q --verify "${HEAD_SHA}:${p}" 2>/dev/null); then
+              blob=deleted
+            elif git rev-parse -q --verify "${obj}^{blob}" > /dev/null 2>&1; then
+              blob=$obj
+            else
+              err "${p} is not a regular file at the PR head. It cannot be approved."
+              row "$p" "-" "-" "red (not a file)"
+              continue
+            fi
+            sigpath="${APPROVALS_DIR}/$(slug_of "$p").${blob}.sig"
+            printf 'repo=%s path=%s blob=%s\n' "$REPO_SLUG" "$p" "$blob" > "$TMPD/statement"
+            if ! git show --no-textconv "${HEAD_SHA}:${sigpath}" > "$TMPD/sig" 2>/dev/null; then
+              err "${p} (${reason}) changed without an owner approval. Expected ${sigpath} in the PR head."
+              row "$p" "$blob" "$sigpath" "red (missing)"
+              continue
+            fi
+            if out=$(ssh-keygen -Y verify -f "$TMPD/allowed_signers" -I "$PRINCIPAL" -n "$NS" -s "$TMPD/sig" < "$TMPD/statement" 2>&1); then
+              echo "ok: ${p} blob ${blob} approved (${out})"
+              row "$p" "$blob" "$sigpath" "green"
+            else
+              err "${p} (${reason}): ${sigpath} does not verify against the BASE owner key for this path and content."
+              row "$p" "$blob" "$sigpath" "red (bad signature)"
+            fi
+          done < "$TMPD/guarded"
+
+          if [ "$fail" != 0 ]; then
+            echo "Result: red. See the errors above; a guarded change needs the owner's signature (see .revealui/security/README.md)." >> "$SUMMARY"
+            exit 1
+          fi
+          echo "Result: green. Every guarded change carries a valid owner signature." >> "$SUMMARY"
+          echo "ok: every guarded change carries a valid owner signature"

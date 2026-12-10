@@ -30,6 +30,7 @@ Thumbs.db
 !.revealui/manifests/
 !.revealui/hooks/
 !.revealui/skills/
+!.revealui/security/
 
 .grok/*
 !.grok/rules/

@@ -158,6 +158,35 @@ jobs:
           gitleaks detect --no-banner --redact \
             --report-path /tmp/gitleaks-report.json --report-format json
 
+  # A change to the gitleaks config or ignore file can hide real findings. Fail any
+  # pull request that touches one so the change is always deliberate and reviewed.
+  # pull_request only (never pull_request_target); job permissions are contents: read only.
+  gitleaks-config-guard:
+    name: Gitleaks config change guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Fail when a gitleaks config or ignore file changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")
+          hits=$(grep -E '(^|/)\.gitleaks[^/]*\.toml$|(^|/)\.gitleaksignore$' <<< "$changed" || true)
+          if [ -n "$hits" ]; then
+            echo "::error title=Gitleaks config changed::This pull request changes a gitleaks config or ignore file. Those files can hide real secret findings, so the change needs an explicit security review before merge. Files: $(tr '\n' ' ' <<< "$hits")"
+            exit 1
+          fi
+          echo "ok: no gitleaks config or ignore file changed"
+
   private-leak-scan:
     name: Private Leak Scan
     runs-on: ubuntu-latest

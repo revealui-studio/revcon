@@ -635,7 +635,7 @@ test_link_idempotent_symlink_mode() {
 
   local ok=true
   [[ "$before" == "$after" ]] || ok=false
-  printf '%s\n' "$out2" | grep -q "^Done: 0 linked" || ok=false
+  grep -q "^Done: 0 linked" <<<"$out2" || ok=false
 
   if $ok; then pass "$name"; else fail "$name (out2: $out2)"; fi
 }
@@ -664,7 +664,7 @@ test_link_idempotent_copy_mode() {
 
   local ok=true
   [[ -n "$before" && "$before" == "$after" ]] || ok=false
-  printf '%s\n' "$out2" | grep -q "^Done: 0 copied" || ok=false
+  grep -q "^Done: 0 copied" <<<"$out2" || ok=false
 
   if $ok; then pass "$name"; else fail "$name (out2: $out2)"; fi
 }
